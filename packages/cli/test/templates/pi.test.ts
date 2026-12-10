@@ -1575,3 +1575,140 @@ describe("pi extension: context injection limits (issue #441)", () => {
     });
   });
 });
+
+describe("pi extension dispatch_mode", () => {
+  const SESSION_ID = "pi-unit-dispatch-mode";
+
+  function createInProgressRoot(configYaml: string | null): string {
+    const root = createMinimalTrellisRoot();
+    writeFileSync(
+      join(root, ".trellis", "workflow.md"),
+      [
+        "[workflow-state:no_task]",
+        "No active task.",
+        "[/workflow-state:no_task]",
+        "[workflow-state:in_progress]",
+        "DISPATCH the trellis-implement / trellis-check sub-agents.",
+        "[/workflow-state:in_progress]",
+        "[workflow-state:in_progress-inline]",
+        "MAIN SESSION edits code via trellis-before-dev directly.",
+        "[/workflow-state:in_progress-inline]",
+        "",
+      ].join("\n"),
+    );
+    if (configYaml !== null) {
+      writeFileSync(join(root, ".trellis", "config.yaml"), configYaml);
+    }
+    const taskDir = join(root, ".trellis", "tasks", "07-07-inline");
+    mkdirSync(taskDir, { recursive: true });
+    writeFileSync(
+      join(taskDir, "task.json"),
+      JSON.stringify({ id: "07-07-inline", status: "in_progress" }),
+    );
+    mkdirSync(join(root, ".trellis", ".runtime", "sessions"), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(root, ".trellis", ".runtime", "sessions", `pi_${SESSION_ID}.json`),
+      JSON.stringify({ current_task: "tasks/07-07-inline" }),
+    );
+    return root;
+  }
+
+  function startExtension(root: string): {
+    toolNames: string[];
+    runtimeContext: string;
+  } {
+    const { trellisExtension } = loadExtensionInternals(root);
+    const toolNames: string[] = [];
+    const handlers = new Map<
+      string,
+      (event: unknown, ctx?: unknown) => unknown
+    >();
+    trellisExtension({
+      registerTool(tool) {
+        toolNames.push((tool as { name: string }).name);
+      },
+      registerShortcut: vi.fn(),
+      on(event, handler) {
+        handlers.set(event, handler);
+      },
+    });
+    const result = handlers.get("before_agent_start")?.(
+      {
+        type: "before_agent_start",
+        prompt: "Continue",
+        systemPrompt: "BASE",
+        systemPromptOptions: {},
+      },
+      {
+        sessionManager: { getSessionId: () => SESSION_ID },
+        ui: { notify: vi.fn() },
+      },
+    ) as { message?: { content?: string } } | undefined;
+    return { toolNames, runtimeContext: result?.message?.content ?? "" };
+  }
+
+  it("registers trellis_subagent and injects the dispatch breadcrumb by default", () => {
+    const { toolNames, runtimeContext } = startExtension(
+      createInProgressRoot(null),
+    );
+    expect(toolNames).toContain("trellis_subagent");
+    expect(runtimeContext).toContain("DISPATCH the trellis-implement");
+    expect(runtimeContext).not.toContain("MAIN SESSION edits code");
+  });
+
+  it("skips trellis_subagent and injects the inline breadcrumb when dispatch_mode is inline", () => {
+    const { toolNames, runtimeContext } = startExtension(
+      createInProgressRoot("dispatch_mode: inline  # main session only\n"),
+    );
+    expect(toolNames).not.toContain("trellis_subagent");
+    expect(runtimeContext).toContain("Task: 07-07-inline (in_progress)");
+    expect(runtimeContext).toContain("MAIN SESSION edits code");
+    expect(runtimeContext).not.toContain("DISPATCH the trellis-implement");
+  });
+
+  it("treats an invalid or empty dispatch_mode as inline, like common.config", () => {
+    for (const value of ['"manual"', '""', ""]) {
+      const { toolNames } = startExtension(
+        createInProgressRoot(`dispatch_mode: ${value}\n`),
+      );
+      expect(toolNames, `dispatch_mode: ${value}`).not.toContain(
+        "trellis_subagent",
+      );
+    }
+  });
+
+  it("keeps auto mode for dispatch_mode auto and the legacy sub-agent alias", () => {
+    for (const value of ["auto", "sub-agent"]) {
+      const { toolNames, runtimeContext } = startExtension(
+        createInProgressRoot(`dispatch_mode: ${value}\n`),
+      );
+      expect(toolNames, value).toContain("trellis_subagent");
+      expect(runtimeContext, value).toContain("DISPATCH the trellis-implement");
+    }
+  });
+
+  it("ignores codex.dispatch_mode and nested dispatch_mode keys", () => {
+    const { toolNames, runtimeContext } = startExtension(
+      createInProgressRoot("codex:\n  dispatch_mode: inline\n"),
+    );
+    expect(toolNames).toContain("trellis_subagent");
+    expect(runtimeContext).toContain("DISPATCH the trellis-implement");
+  });
+
+  it("falls back to the plain breadcrumb when no inline variant exists", () => {
+    const root = createInProgressRoot("dispatch_mode: inline\n");
+    writeFileSync(
+      join(root, ".trellis", "workflow.md"),
+      [
+        "[workflow-state:in_progress]",
+        "PLAIN in-progress guidance.",
+        "[/workflow-state:in_progress]",
+        "",
+      ].join("\n"),
+    );
+    const { runtimeContext } = startExtension(root);
+    expect(runtimeContext).toContain("PLAIN in-progress guidance.");
+  });
+});

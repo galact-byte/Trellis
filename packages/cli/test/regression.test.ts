@@ -6532,7 +6532,7 @@ print(json.dumps({
     const py = injectWorkflowStateScript ?? "";
     expect(py).toContain("def _resolve_codex_dispatch_mode(");
     const cascadeOccurrences = (
-      py.match(/elif cfg_mode in \("auto", "sub-agent"\):/g) ?? []
+      py.match(/cfg_mode in \("auto", "sub-agent"\)/g) ?? []
     ).length;
     expect(cascadeOccurrences).toBe(1);
   });
@@ -6987,6 +6987,51 @@ print(json.dumps({
     );
     expect(fs.existsSync(path.join(taskDir, "implement.jsonl"))).toBe(false);
     expect(fs.existsSync(path.join(taskDir, "check.jsonl"))).toBe(false);
+  });
+
+  it("[generic-dispatch-mode] task.py create does NOT seed jsonl when top-level dispatch_mode is inline", () => {
+    setupTaskRepo();
+    fs.mkdirSync(path.join(tmpDir, ".pi"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, ".codex"), { recursive: true });
+    writeConfigYaml("dispatch_mode: inline\n");
+    const taskScriptPath = path.join(tmpDir, ".trellis", "scripts", "task.py");
+    execSync(
+      `${pythonCmd} ${JSON.stringify(taskScriptPath)} create "generic inline task" --description "regression fixture" --slug generic-inline-task --assignee test-dev`,
+      { cwd: tmpDir, encoding: "utf-8" },
+    );
+
+    const taskDir = path.join(
+      tmpDir,
+      ".trellis",
+      "tasks",
+      fs
+        .readdirSync(path.join(tmpDir, ".trellis", "tasks"))
+        .find((d) => d.includes("generic-inline-task")) as string,
+    );
+    expect(fs.existsSync(path.join(taskDir, "implement.jsonl"))).toBe(false);
+    expect(fs.existsSync(path.join(taskDir, "check.jsonl"))).toBe(false);
+  });
+
+  it("[generic-dispatch-mode] codex.dispatch_mode overrides top-level inline for Codex", () => {
+    setupTaskRepo();
+    fs.mkdirSync(path.join(tmpDir, ".codex"), { recursive: true });
+    writeConfigYaml("dispatch_mode: inline\ncodex:\n  dispatch_mode: auto\n");
+    const taskScriptPath = path.join(tmpDir, ".trellis", "scripts", "task.py");
+    execSync(
+      `${pythonCmd} ${JSON.stringify(taskScriptPath)} create "codex override task" --description "regression fixture" --slug codex-override-task --assignee test-dev`,
+      { cwd: tmpDir, encoding: "utf-8" },
+    );
+
+    const taskDir = path.join(
+      tmpDir,
+      ".trellis",
+      "tasks",
+      fs
+        .readdirSync(path.join(tmpDir, ".trellis", "tasks"))
+        .find((d) => d.includes("codex-override-task")) as string,
+    );
+    expect(fs.existsSync(path.join(taskDir, "implement.jsonl"))).toBe(true);
+    expect(fs.existsSync(path.join(taskDir, "check.jsonl"))).toBe(true);
   });
 
   it("[issue-373] task.py create creates empty jsonl when Codex explicitly uses sub-agent dispatch", () => {
@@ -8197,6 +8242,81 @@ print(len(entries))
     // to the main-session breadcrumb.
     expect(result.codex_missing).toBe("in_progress");
     expect(result.claude_inline).toBe("in_progress");
+  });
+
+  it("[generic-dispatch-mode] resolve_breadcrumb_key honors top-level dispatch_mode on every platform", () => {
+    writeTrellisScripts();
+    writeProjectFile(
+      path.join(".trellis", "hooks", "inject-workflow-state.py"),
+      expectTemplateContent(injectWorkflowStateScript, "inject-workflow-state"),
+    );
+    const probePath = path.join(tmpDir, "probe_generic_breadcrumb.py");
+    fs.writeFileSync(
+      probePath,
+      [
+        "import importlib.util, json",
+        "from pathlib import Path",
+        `hook_path = Path(${JSON.stringify(
+          path.join(tmpDir, ".trellis", "hooks", "inject-workflow-state.py"),
+        )})`,
+        "spec = importlib.util.spec_from_file_location('iws', hook_path)",
+        "mod = importlib.util.module_from_spec(spec)",
+        "spec.loader.exec_module(mod)",
+        "inline = {'dispatch_mode': 'inline'}",
+        "result = {",
+        "  'claude_generic_inline': mod.resolve_breadcrumb_key('in_progress', 'claude', inline),",
+        "  'codex_generic_inline': mod.resolve_breadcrumb_key('in_progress', 'codex', inline),",
+        "  'codex_override_auto': mod.resolve_breadcrumb_key('in_progress', 'codex', {'dispatch_mode': 'inline', 'codex': {'dispatch_mode': 'auto'}}),",
+        "  'claude_generic_auto': mod.resolve_breadcrumb_key('in_progress', 'claude', {'dispatch_mode': 'auto'}),",
+        "  'claude_generic_invalid': mod.resolve_breadcrumb_key('in_progress', 'claude', {'dispatch_mode': 'manual'}),",
+        "}",
+        "print(json.dumps(result))",
+      ].join("\n"),
+    );
+    const output = execSync(`${pythonCmd} ${JSON.stringify(probePath)}`, {
+      cwd: tmpDir,
+      encoding: "utf-8",
+    });
+    const result = JSON.parse(
+      output
+        .split("\n")
+        .filter((l) => l.startsWith("{"))
+        .pop() ?? "{}",
+    ) as Record<string, string>;
+    expect(result.claude_generic_inline).toBe("in_progress-inline");
+    expect(result.codex_generic_inline).toBe("in_progress-inline");
+    expect(result.codex_override_auto).toBe("in_progress");
+    expect(result.claude_generic_auto).toBe("in_progress");
+    expect(result.claude_generic_invalid).toBe("in_progress-inline");
+  });
+
+  it("[generic-dispatch-mode] get_context.py --platform pi swaps to inline block content", () => {
+    writeTrellisScripts();
+    writeProjectFile(path.join(".trellis", ".developer"), "name=test\n");
+    writeProjectFile(
+      path.join(".trellis", "workflow.md"),
+      templateWorkflowMd(),
+    );
+    const contextScript = path.join(
+      tmpDir,
+      ".trellis",
+      "scripts",
+      "get_context.py",
+    );
+    const phase = () =>
+      execSync(
+        `${pythonCmd} ${JSON.stringify(contextScript)} --mode phase --step 2.1 --platform pi`,
+        { cwd: tmpDir, encoding: "utf-8" },
+      );
+
+    const autoOutput = phase();
+    expect(autoOutput).toMatch(/Active task: <task path>/);
+
+    writeConfigYaml("dispatch_mode: inline\n");
+    const inlineOutput = phase();
+    expect(inlineOutput).toContain("trellis-before-dev");
+    expect(inlineOutput).toContain("Read `{TASK_DIR}/prd.md`");
+    expect(inlineOutput).not.toMatch(/Active task: <task path>/);
   });
 
   it("[issue-codex-dispatch-mode] inline `#` comment after value is stripped (config.yaml uncomment leaves trailing hint)", () => {

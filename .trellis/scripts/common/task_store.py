@@ -26,6 +26,7 @@ from pathlib import Path
 
 from .config import (
     get_codex_dispatch_mode,
+    get_dispatch_mode,
     get_packages,
     get_session_auto_commit,
     is_monorepo,
@@ -266,11 +267,13 @@ def _has_subagent_platform(repo_root: Path) -> bool:
     Detected by probing well-known config directories at the repo root. Codex
     counts by default through ``codex.dispatch_mode: auto`` (including the
     legacy ``sub-agent`` alias); explicit inline mode loads context through
-    skills, not JSONL.
+    skills, not JSONL. A top-level ``dispatch_mode: inline`` applies the same
+    opt-out to every platform (``codex.dispatch_mode`` still overrides it).
     """
-    for config_dir in _SUBAGENT_CONFIG_DIRS:
-        if (repo_root / config_dir).is_dir():
-            return True
+    if get_dispatch_mode(repo_root) == "auto":
+        for config_dir in _SUBAGENT_CONFIG_DIRS:
+            if (repo_root / config_dir).is_dir():
+                return True
     if (repo_root / _CODEX_CONFIG_DIR).is_dir():
         return get_codex_dispatch_mode(repo_root) == "auto"
     return False

@@ -846,6 +846,22 @@ function readContextInjectionLimits(repoRoot: string): ContextInjectionLimits {
   return limits;
 }
 
+/** Top-level `dispatch_mode` from `.trellis/config.yaml`, mirroring
+ * `common.config.get_dispatch_mode()`: missing -> "auto"; "auto" and the
+ * legacy "sub-agent" alias -> "auto"; any other value, including an empty
+ * one, -> "inline". Only an
+ * unindented key counts, so `codex.dispatch_mode` does not affect Pi. */
+function readDispatchMode(repoRoot: string): "auto" | "inline" {
+  const text = readText(join(repoRoot, ".trellis", "config.yaml"));
+  for (const rawLine of text ? text.split(/\r?\n/) : []) {
+    const m = rawLine.match(/^dispatch_mode\s*:\s*(.*)$/);
+    if (!m) continue;
+    const raw = unquoteYaml(stripInlineComment(m[1]!).trim()).trim().toLowerCase();
+    return raw === "auto" || raw === "sub-agent" ? "auto" : "inline";
+  }
+  return "auto";
+}
+
 class ContextBudget {
   used = 0;
   constructor(private maxTotalBytes: number) {}
@@ -1147,7 +1163,10 @@ function workflowBreadcrumb(root: string, key: string | null): string {
       }
     } catch {}
   }
-  const body = templates[lookup] ?? "Refer to workflow.md for current step.";
+  const inlineBody =
+    readDispatchMode(root) === "inline" ? templates[`${lookup}-inline`] : undefined;
+  const body =
+    inlineBody ?? templates[lookup] ?? "Refer to workflow.md for current step.";
   return `<workflow-state>\n${header}\n${body}\n</workflow-state>`;
 }
 
@@ -1864,8 +1883,9 @@ export default function trellisExtension(pi: {
     handler: async (ctx: PiExtensionContext) => toggleDetail(ctx),
   });
 
-  // Tool registration
-  pi.registerTool?.({
+  // Tool registration. With `dispatch_mode: inline` the main session does
+  // implement/check itself, so the sub-agent tool is not offered at all.
+  if (readDispatchMode(root) !== "inline") pi.registerTool?.({
     name: "trellis_subagent",
     label: "Trellis Subagent",
     description: "Run a Trellis project sub-agent with active task context.",

@@ -283,27 +283,35 @@ def prompt_has_skip_keyword(prompt: str, keyword: str) -> bool:
     return re.search(pattern, prompt, re.IGNORECASE) is not None
 
 
+def _normalize_dispatch_mode(raw: object) -> str:
+    """Map a configured dispatch_mode to "auto" or "inline" (invalid -> inline)."""
+    cfg_mode = str(raw).strip().lower()
+    return "auto" if cfg_mode in ("auto", "sub-agent") else "inline"
+
+
+def _resolve_generic_dispatch_mode(config: dict) -> str:
+    """Normalize the top-level `dispatch_mode` (all platforms); defaults to `auto`."""
+    if isinstance(config, dict) and config.get("dispatch_mode") is not None:
+        return _normalize_dispatch_mode(config["dispatch_mode"])
+    return "auto"
+
+
 def _resolve_codex_dispatch_mode(config: dict) -> str:
     """Normalize `codex.dispatch_mode` from .trellis/config.yaml to "auto" or "inline".
 
-    Defaults to `auto`. The legacy `sub-agent` value is an alias for `auto`.
-    Any other explicit value (including invalid ones) falls back to `inline`
-    without per-turn warnings. Shared by `_codex_mode_banner` (the per-turn
-    banner) and `resolve_breadcrumb_key` (the breadcrumb tag key) so the two
-    stay in lockstep.
+    `codex.dispatch_mode` wins when set; otherwise the top-level
+    `dispatch_mode` applies, and both default to `auto`. The legacy
+    `sub-agent` value is an alias for `auto`. Any other explicit value
+    (including invalid ones) falls back to `inline` without per-turn warnings.
+    Shared by `_codex_mode_banner` (the per-turn banner) and
+    `resolve_breadcrumb_key` (the breadcrumb tag key) so the two stay in
+    lockstep.
     """
-    mode = "auto"
     if isinstance(config, dict):
         codex_cfg = config.get("codex")
-        if isinstance(codex_cfg, dict):
-            cfg_mode = str(codex_cfg.get("dispatch_mode", mode)).strip().lower()
-            if cfg_mode == "inline":
-                mode = "inline"
-            elif cfg_mode in ("auto", "sub-agent"):
-                mode = "auto"
-            else:
-                mode = "inline"
-    return mode
+        if isinstance(codex_cfg, dict) and codex_cfg.get("dispatch_mode") is not None:
+            return _normalize_dispatch_mode(codex_cfg["dispatch_mode"])
+    return _resolve_generic_dispatch_mode(config)
 
 
 def _codex_mode_banner(config: dict) -> str:
@@ -348,12 +356,15 @@ def resolve_breadcrumb_key(
     ``auto``. Invalid explicit values fall back to inline without per-turn
     warnings.
 
-    Non-codex platforms return the plain status unchanged.
+    Other platforms follow the top-level ``dispatch_mode`` (default ``auto``,
+    i.e. the plain status); ``build_breadcrumb`` falls back to the plain tag
+    when a workflow.md has no ``-inline`` variant.
     """
     if platform == "codex":
         mode = _resolve_codex_dispatch_mode(config)
-        return f"{status}-inline" if mode == "inline" else status
-    return status
+    else:
+        mode = _resolve_generic_dispatch_mode(config)
+    return f"{status}-inline" if mode == "inline" else status
 
 
 def build_breadcrumb(

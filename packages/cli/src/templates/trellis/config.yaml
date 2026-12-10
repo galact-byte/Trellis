@@ -108,9 +108,24 @@ channel:
   # auto_trust_trellis_symlinks: false
 
 #-------------------------------------------------------------------------------
+# Dispatch mode (all platforms)
+#-------------------------------------------------------------------------------
+# Default ("auto") keeps each platform's sub-agent dispatch: the main session
+# hands implement/check work to trellis-implement / trellis-check sub-agents
+# on platforms that support them. Set to "inline" to keep implementation and
+# checks in the main session everywhere: the per-turn workflow-state uses the
+# `*-inline` breadcrumbs, task start no longer requires implement.jsonl /
+# check.jsonl, and the Pi extension does not register `trellis_subagent`.
+# "sub-agent" is an alias for "auto"; invalid values safely use inline mode.
+# `codex.dispatch_mode` below, when set, overrides this for Codex only.
+#
+# dispatch_mode: auto  # or "inline"
+
+#-------------------------------------------------------------------------------
 # Codex (dispatch behavior)
 #-------------------------------------------------------------------------------
-# Codex-only knob; other platforms ignore it. Default ("auto") dispatches
+# Codex-only override of the top-level `dispatch_mode`; other platforms
+# ignore it. Default (top-level value, else "auto") dispatches
 # trellis-implement / trellis-check / trellis-research sub-agents. This does
 # not rely on inherited parent transcripts: `fork_turns` remains
 # caller-controlled, while Codex's native SubagentStart hook injects task

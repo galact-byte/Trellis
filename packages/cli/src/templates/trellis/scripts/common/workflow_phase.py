@@ -174,28 +174,38 @@ def resolve_effective_platform(platform: str, config: dict) -> str:
     explicit values fall back to ``inline`` safely; this renderer deliberately
     does not warn because it can run in normal CLI output flows.
 
+    A top-level ``dispatch_mode: inline`` applies to every platform: they all
+    resolve to ``"codex-inline"`` so the inline (main-session) blocks are
+    shown instead of the sub-agent dispatch blocks. ``codex.dispatch_mode``
+    still overrides it for Codex.
+
     Platforms whose marker label differs from their id resolve through
     ``_PLATFORM_MARKER_LABELS``. Everything else is returned unchanged.
     """
-    label = _PLATFORM_MARKER_LABELS.get(platform.strip().lower())
-    if label:
-        return label
+    generic_mode = "auto"
+    if isinstance(config, dict) and config.get("dispatch_mode") is not None:
+        generic_mode = _normalize_dispatch_mode(config["dispatch_mode"])
     if platform == "codex":
-        mode = "auto"
+        mode = generic_mode
         codex_cfg = config.get("codex") if isinstance(config, dict) else None
         if codex_cfg is not None:
             if not isinstance(codex_cfg, dict):
                 mode = "inline"
-            else:
-                cfg_mode = str(codex_cfg.get("dispatch_mode", mode)).strip().lower()
-                if cfg_mode == "inline":
-                    mode = "inline"
-                elif cfg_mode in ("auto", "sub-agent"):
-                    mode = "auto"
-                else:
-                    mode = "inline"
+            elif codex_cfg.get("dispatch_mode") is not None:
+                mode = _normalize_dispatch_mode(codex_cfg["dispatch_mode"])
         return "codex-sub-agent" if mode == "auto" else "codex-inline"
+    if generic_mode == "inline":
+        return "codex-inline"
+    label = _PLATFORM_MARKER_LABELS.get(platform.strip().lower())
+    if label:
+        return label
     return platform
+
+
+def _normalize_dispatch_mode(raw: object) -> str:
+    """Map a configured dispatch_mode to "auto" or "inline" (invalid -> inline)."""
+    cfg_mode = str(raw).strip().lower()
+    return "auto" if cfg_mode in ("auto", "sub-agent") else "inline"
 
 
 def filter_platform(content: str, platform: str) -> str:

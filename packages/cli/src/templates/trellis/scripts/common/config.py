@@ -23,6 +23,7 @@ DEFAULT_SESSION_COMMIT_MESSAGE = "chore: record journal"
 DEFAULT_MAX_JOURNAL_LINES = 2000
 DEFAULT_SESSION_AUTO_COMMIT = True
 DEFAULT_CODEX_DISPATCH_MODE = "auto"
+DEFAULT_DISPATCH_MODE = "auto"
 
 CONFIG_FILE = "config.yaml"
 
@@ -137,12 +138,45 @@ def get_session_auto_commit(repo_root: Path | None = None) -> bool:
     )
 
 
+def _normalize_dispatch_mode(raw: object, label: str) -> str:
+    mode = str(raw).strip().lower()
+    if mode in ("auto", "inline"):
+        return mode
+    if mode == "sub-agent":
+        return "auto"
+    print(
+        f"[WARN] invalid {label} value: {raw!r}; using inline",
+        file=sys.stderr,
+    )
+    return "inline"
+
+
+def _dispatch_mode_from_config(config: dict) -> str:
+    raw = config.get("dispatch_mode")
+    if raw is None:
+        return DEFAULT_DISPATCH_MODE
+    return _normalize_dispatch_mode(raw, "dispatch_mode")
+
+
+def get_dispatch_mode(repo_root: Path | None = None) -> str:
+    """Return the platform-neutral dispatch mode (top-level ``dispatch_mode``).
+
+    ``auto`` (default) keeps each platform's sub-agent dispatch. ``inline``
+    keeps implement/check work in the main session on every platform.
+    ``sub-agent`` is an alias for ``auto``; invalid values fall back to
+    ``inline`` with a warning, matching ``get_codex_dispatch_mode``.
+    """
+    return _dispatch_mode_from_config(_load_config(repo_root))
+
+
 def get_codex_dispatch_mode(repo_root: Path | None = None) -> str:
     """Return Codex dispatch mode.
 
-    Default is ``auto``, which dispatches Trellis sub-agents and uses native
-    context injection with a child-side fallback. ``inline`` is an explicit
-    opt-out. ``sub-agent`` remains a backwards-compatible alias for ``auto``.
+    ``codex.dispatch_mode`` wins when set; otherwise the top-level
+    ``dispatch_mode`` applies, and both default to ``auto``, which dispatches
+    Trellis sub-agents and uses native context injection with a child-side
+    fallback. ``inline`` is an explicit opt-out. ``sub-agent`` remains a
+    backwards-compatible alias for ``auto``.
 
     Invalid explicit configuration falls back to ``inline`` rather than
     unexpectedly dispatching a sub-agent. This CLI-facing parser is the only
@@ -152,7 +186,7 @@ def get_codex_dispatch_mode(repo_root: Path | None = None) -> str:
     config = _load_config(repo_root)
     codex = config.get("codex")
     if codex is None:
-        return DEFAULT_CODEX_DISPATCH_MODE
+        return _dispatch_mode_from_config(config)
     if not isinstance(codex, dict):
         print(
             f"[WARN] invalid codex config: {codex!r}; using inline",
@@ -160,17 +194,10 @@ def get_codex_dispatch_mode(repo_root: Path | None = None) -> str:
         )
         return "inline"
 
-    raw = codex.get("dispatch_mode", DEFAULT_CODEX_DISPATCH_MODE)
-    mode = str(raw).strip().lower()
-    if mode in ("auto", "inline"):
-        return mode
-    if mode == "sub-agent":
-        return "auto"
-    print(
-        f"[WARN] invalid codex.dispatch_mode value: {raw!r}; using inline",
-        file=sys.stderr,
-    )
-    return "inline"
+    raw = codex.get("dispatch_mode")
+    if raw is None:
+        return _dispatch_mode_from_config(config)
+    return _normalize_dispatch_mode(raw, "codex.dispatch_mode")
 
 
 DEFAULT_CONTEXT_INJECTION_MAX_FILE_BYTES = 32768
