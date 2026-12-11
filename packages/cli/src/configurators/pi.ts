@@ -5,8 +5,10 @@ import {
   resolveCommands,
   resolveBundledSkills,
   resolvePlaceholders,
+  replacePythonCommandLiterals,
   resolveSkillsNeutral,
 } from "./shared.js";
+import { getSharedHookScriptsForPlatform } from "../templates/shared-hooks/index.js";
 import {
   getAllAgents,
   getExtensionTemplate,
@@ -55,6 +57,13 @@ export function collectPiTemplates(): Map<string, string> {
   }
 
   files.set(".pi/extensions/trellis/index.ts", getExtensionTemplate());
+
+  for (const hook of getSharedHookScriptsForPlatform("pi")) {
+    files.set(
+      `.pi/hooks/${hook.name}`,
+      replacePythonCommandLiterals(hook.content),
+    );
+  }
 
   const settings = getSettingsTemplate();
   files.set(

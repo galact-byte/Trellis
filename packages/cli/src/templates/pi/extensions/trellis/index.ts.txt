@@ -1250,6 +1250,82 @@ function runContextScript(root: string, key: string | null, args: string[]): str
   }
 }
 
+// Path-scoped spec injection reuses the shared Claude-protocol hook
+// (`.pi/hooks/inject-spec-context.py`); Pi only translates its edit/write
+// calls into PreToolUse payloads and its compaction into a SessionStart reset.
+const SPEC_HOOK_TIMEOUT_MS = 15000;
+
+function hooksDisabled(): boolean {
+  return (
+    process.env.TRELLIS_HOOKS === "0" || process.env.TRELLIS_DISABLE_HOOKS === "1"
+  );
+}
+
+function runSpecHook(root: string, payload: JsonObject): JsonObject | null {
+  const hook = join(root, ".pi", "hooks", "inject-spec-context.py");
+  if (!existsSync(hook)) return null;
+  try {
+    const py = process.platform === "win32" ? "python" : "python3";
+    const result = spawnSync(py, [hook], {
+      cwd: root,
+      input: JSON.stringify(payload),
+      encoding: "utf-8",
+      timeout: SPEC_HOOK_TIMEOUT_MS,
+      windowsHide: true,
+    });
+    if (result.status !== 0) return null;
+    const stdout = (result.stdout ?? "").trim();
+    if (!stdout) return null;
+    const parsed: unknown = JSON.parse(stdout);
+    return isObj(parsed) && isObj(parsed.hookSpecificOutput)
+      ? parsed.hookSpecificOutput
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function specGate(
+  ev: { toolName?: string; input?: JsonObject },
+  ctx?: PiExtensionContext,
+): { block: true; reason: string } | undefined {
+  if (hooksDisabled()) return undefined;
+  if (ev.toolName !== "edit" && ev.toolName !== "write") return undefined;
+  const target = isObj(ev.input) ? ev.input.path : undefined;
+  if (typeof target !== "string" || !target.trim()) return undefined;
+  const root = resolveRoot(ctx);
+  const result = runSpecHook(root, {
+    hook_event_name: "PreToolUse",
+    session_id: currentSessionId(ctx) ?? undefined,
+    cwd: root,
+    tool_name: ev.toolName === "edit" ? "Edit" : "Write",
+    tool_input: { file_path: target.trim() },
+  });
+  const context = result?.additionalContext;
+  if (result?.permissionDecision !== "deny" || typeof context !== "string")
+    return undefined;
+  return {
+    block: true,
+    reason:
+      "Trellis loaded governing specs before this tool call. " +
+      "Follow them, then retry the same tool call.\n\n" +
+      context,
+  };
+}
+
+function resetSpecState(ctx?: PiExtensionContext): void {
+  if (hooksDisabled()) return;
+  const sessionId = currentSessionId(ctx);
+  if (!sessionId) return;
+  const root = resolveRoot(ctx);
+  runSpecHook(root, {
+    hook_event_name: "SessionStart",
+    session_id: sessionId,
+    source: "compact",
+    cwd: root,
+  });
+}
+
 function sessionOverview(root: string, key: string | null): string {
   const stdout = runContextScript(root, key, []);
   return stdout ? `<session-overview>\n${stdout}\n</session-overview>` : "";
@@ -2182,6 +2258,10 @@ export default function trellisExtension(pi: {
       !cmdHasTrellisCtx(ev.input.command)
     )
       ev.input.command = `export TRELLIS_CONTEXT_ID=${shellQuote(k)}; ${ev.input.command}`;
+    return specGate(ev, ctx);
+  });
+  pi.on?.("session_compact", (_event, ctx) => {
+    resetSpecState(ctx);
   });
   // Preserve progress details from execute(); mark failed subagent results through
   // the official tool_result patch hook instead of throwing away renderer details.

@@ -95,7 +95,12 @@ def get_phase_index() -> str:
         r"\[workflow-state:([A-Za-z0-9_-]+)\]\s*\n.*?\n\s*\[/workflow-state:\1\]\n?",
         _re.DOTALL,
     )
-    return tag_re.sub("", section).rstrip() + "\n"
+    section = tag_re.sub("", section)
+    # HTML comments are maintainer notes for the breadcrumb blocks, not
+    # session context; drop them and the blank runs they leave behind.
+    section = _re.sub(r"<!--.*?-->", "", section, flags=_re.DOTALL)
+    section = _re.sub(r"\n{3,}", "\n\n", section)
+    return section.rstrip() + "\n"
 
 
 def get_step(step_id: str) -> str:

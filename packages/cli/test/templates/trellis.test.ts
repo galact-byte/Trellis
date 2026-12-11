@@ -320,7 +320,7 @@ describe("trellis template constants", () => {
   });
 
   it("workflow.md documents parent child task tree responsibilities", () => {
-    expect(workflowMdTemplate).toContain("### Parent / Child Task Trees");
+    expect(workflowMdTemplate).toContain("**Parent / child task trees**");
     expect(workflowMdTemplate).toContain(
       "several independently verifiable deliverables",
     );
@@ -336,9 +336,9 @@ describe("trellis template constants", () => {
 
   it("workflow.md step 1.1 includes parent child split guidance", () => {
     const step = stepSection("1.1");
-    expect(step).toContain("When considering a parent/child split");
-    expect(step).toContain("Parent tasks own source requirements");
-    expect(step).toContain("Child tasks own actual deliverables");
+    expect(step).toContain("**Parent / child task trees**");
+    expect(step).toContain("The parent task owns the source requirement set");
+    expect(step).toContain("Use child tasks for deliverables");
     expect(step).toContain(
       "Parent/child structure is not a dependency system",
     );

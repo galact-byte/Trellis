@@ -43,7 +43,8 @@ export type SharedHookPlatform =
   | "droid"
   | "kiro"
   | "trae"
-  | "zcode";
+  | "zcode"
+  | "pi";
 
 /**
  * Which shared hooks each platform actually invokes. Single source of truth
@@ -121,6 +122,7 @@ export const SHARED_HOOKS_BY_PLATFORM: Record<
     "inject-spec-context.py",
   ],
   opencode: ["inject-spec-context.py"],
+  pi: ["inject-spec-context.py"],
   gemini: [
     "session-start.py",
     "inject-shell-session-context.py",

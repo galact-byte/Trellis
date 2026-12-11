@@ -1535,7 +1535,10 @@ describe("configurePlatform", () => {
         path.join(tmpDir, ".pi", "extensions", "trellis", "index.ts"),
       ),
     ).toBe(true);
-    expect(fs.existsSync(path.join(tmpDir, ".pi", "hooks"))).toBe(false);
+    // Pi only ships the path-scoped spec hook; no SessionStart/UserPromptSubmit scripts.
+    expect(fs.readdirSync(path.join(tmpDir, ".pi", "hooks"))).toEqual([
+      "inject-spec-context.py",
+    ]);
 
     const extension = fs.readFileSync(
       path.join(tmpDir, ".pi", "extensions", "trellis", "index.ts"),
@@ -1558,10 +1561,9 @@ describe("configurePlatform", () => {
     expect(extension).not.toContain(
       '["--mode", "json", "-p", "--no-session", toPiPromptArgument(prompt)]',
     );
-    // Pi must not install or reference Python hook files under .pi/ (the
-    // existence check on .pi/hooks above already covers installation; this
-    // guards that the extension never references a hook by .pi-prefixed path).
-    expect(extension).not.toContain(".pi/hooks");
+    // The only Python hook Pi runs is the path-scoped spec hook; session
+    // start, per-turn state and sub-agent context stay in the extension.
+    expect(extension).toContain("inject-spec-context.py");
     expect(extension).not.toContain("inject-workflow-state.py");
     expect(extension).not.toContain("inject-subagent-context.py");
     expect(extension).not.toContain("session-start.py");

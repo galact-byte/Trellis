@@ -573,7 +573,10 @@ describe("init() integration", () => {
         path.join(tmpDir, ".pi", "extensions", "trellis", "index.ts"),
       ),
     ).toBe(true);
-    expect(fs.existsSync(path.join(tmpDir, ".pi", "hooks"))).toBe(false);
+    // Pi only ships the path-scoped spec hook; no SessionStart/UserPromptSubmit scripts.
+    expect(fs.readdirSync(path.join(tmpDir, ".pi", "hooks"))).toEqual([
+      "inject-spec-context.py",
+    ]);
     expect(fs.existsSync(path.join(tmpDir, ".claude"))).toBe(false);
     expect(fs.existsSync(path.join(tmpDir, ".cursor"))).toBe(false);
 

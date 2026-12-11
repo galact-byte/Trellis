@@ -8001,11 +8001,50 @@ print(len(entries))
 
     expect(output).toContain("## Phase Index");
     expect(output).toContain("### Request Triage");
-    expect(output).toContain("### Planning Artifacts");
+    expect(output).toContain("### Rules");
+    expect(output).toContain("### Active Task Routing");
     expect(output).toContain("### Loading Step Detail");
+    expect(output).toContain("checks must run before reporting completion");
     expect(output).not.toMatch(/^## Phase 1: Plan/m);
     expect(output).not.toContain("#### 1.1 Requirement exploration");
     expect(output).not.toContain("#### 2.1 Implement");
+    // Step-level detail lives behind `--step`; the index stays orientation-only.
+    expect(output).not.toContain("### Planning Artifacts");
+    expect(output).not.toContain("### Parent / Child Task Trees");
+    expect(output).not.toContain("Sub-agent dispatch protocol");
+    expect(output).not.toContain("step 3.1 was folded");
+    // Maintainer comments around the breadcrumb blocks are not model context.
+    expect(output).not.toContain("<!--");
+    expect(output).toContain(
+      "- 1.3 Configure context `[required · once]` (sub-agent-dispatch platforms only",
+    );
+    expect(Buffer.byteLength(output, "utf-8")).toBeLessThan(4500);
+  });
+
+  it("[workflow-v2] step detail carries content moved out of the Phase Index", () => {
+    writeTrellisScripts();
+    writeProjectFile(path.join(".trellis", ".developer"), "name=test\n");
+    writeProjectFile(
+      path.join(".trellis", "workflow.md"),
+      templateWorkflowMd(),
+    );
+    const contextScript = path.join(
+      tmpDir,
+      ".trellis",
+      "scripts",
+      "get_context.py",
+    );
+    const step = (id: string): string =>
+      execSync(
+        `${pythonCmd} ${JSON.stringify(contextScript)} --mode phase --step ${id}`,
+        { cwd: tmpDir, encoding: "utf-8" },
+      );
+
+    const plan = step("1.1");
+    expect(plan).toContain("`design.md` — technical design");
+    expect(plan).toContain("`implement.md` — execution plan");
+    expect(plan).toContain("Parent/child structure is not a dependency system");
+    expect(step("2.1")).toContain("Sub-agent dispatch protocol");
   });
 
   it("[workflow-v2] --mode phase --platform codex (sub-agent mode) filters out generic before-dev routing", () => {
@@ -8057,7 +8096,7 @@ print(len(entries))
     );
 
     expect(output).toContain("trellis-implement");
-    expect(output).toContain("implement.jsonl");
+    expect(output).toContain("Phase 2.1 release rule");
     expect(output).not.toContain(
       "| About to write code / start implementing | trellis-before-dev |",
     );
@@ -8173,8 +8212,10 @@ print(len(entries))
 
     expect(workflowBlock).toContain("## Phase Index");
     expect(workflowBlock).toContain("### Request Triage");
-    expect(workflowBlock).toContain("### Planning Artifacts");
     expect(workflowBlock).toContain("### Loading Step Detail");
+    expect(workflowBlock).not.toContain("### Planning Artifacts");
+    expect(workflowBlock).not.toContain("### Parent / Child Task Trees");
+    expect(workflowBlock).not.toContain("<!--");
     expect(workflowBlock).not.toMatch(/^## Phase 1: Plan/m);
     expect(workflowBlock).not.toContain("#### 1.1 Requirement exploration");
     // Breadcrumb tag BLOCKS (matched opening + closing pair) excluded — they're
@@ -10671,12 +10712,19 @@ describe("regression: pi uses TypeScript extension assets instead of Python hook
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("installs no Python hook files under .pi", () => {
+  it("installs only the shared spec-injection hook as Python under .pi", () => {
+    // Session start, workflow state and sub-agent context stay in the
+    // TypeScript extension. The one Python file is the path-scoped spec
+    // injector shared with OpenCode, so matching rules have a single source.
     const templates = collectPlatformTemplates("pi");
     expect(templates).toBeInstanceOf(Map);
     const keys = [...(templates ?? new Map()).keys()];
-    expect(keys.some((key) => key.endsWith(".py"))).toBe(false);
-    expect(fs.existsSync(path.join(tmpDir, ".pi", "hooks"))).toBe(false);
+    expect(keys.filter((key) => key.endsWith(".py"))).toEqual([
+      ".pi/hooks/inject-spec-context.py",
+    ]);
+    expect(fs.readdirSync(path.join(tmpDir, ".pi", "hooks"))).toEqual([
+      "inject-spec-context.py",
+    ]);
   });
 
   it("installs a subagent-capable extension and pull-based agent context", () => {

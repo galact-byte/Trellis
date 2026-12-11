@@ -1998,3 +1998,164 @@ describe("pi extension dispatch_mode", () => {
     expect(runtimeContext).toContain("PLAIN in-progress guidance.");
   });
 });
+
+describe("pi path-scoped spec injection", () => {
+  function setupPiSpecFixture(): string {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "trellis-pi-spec-")));
+    mkdirSync(join(root, ".trellis"), { recursive: true });
+    const hooksDir = join(root, ".pi", "hooks");
+    mkdirSync(hooksDir, { recursive: true });
+    writeFileSync(
+      join(hooksDir, "inject-spec-context.py"),
+      [
+        "import json",
+        "import sys",
+        "from pathlib import Path",
+        "",
+        "payload = json.load(sys.stdin)",
+        'root = Path(payload["cwd"])',
+        'log = root / "hook-events.jsonl"',
+        'with log.open("a", encoding="utf-8") as handle:',
+        '    handle.write(json.dumps(payload) + "\\n")',
+        'state = root / "hook-state"',
+        'if payload.get("hook_event_name") == "SessionStart":',
+        "    state.unlink(missing_ok=True)",
+        "elif not state.exists():",
+        '    state.write_text("seen", encoding="utf-8")',
+        '    print(json.dumps({"hookSpecificOutput": {"additionalContext": "<spec-context>PI_SPEC_RULE</spec-context>", "permissionDecision": "deny"}}))',
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+    return root;
+  }
+
+  function startSpecExtension(root: string) {
+    const { trellisExtension } = loadExtensionInternals(root);
+    const handlers = new Map<
+      string,
+      (event: unknown, ctx?: unknown) => unknown
+    >();
+    trellisExtension({
+      registerTool: vi.fn(),
+      registerShortcut: vi.fn(),
+      on(event, handler) {
+        handlers.set(event, handler);
+      },
+    });
+    const ctx = {
+      cwd: root,
+      sessionManager: {
+        getSessionId: () => "pi-spec-session",
+      },
+      ui: { notify: vi.fn() },
+    };
+    return { handlers, ctx };
+  }
+
+  function hookEvents(root: string): Record<string, unknown>[] {
+    const log = join(root, "hook-events.jsonl");
+    if (!existsSync(log)) return [];
+    return readFileSync(log, "utf-8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+  }
+
+  it("blocks the first edit with governing specs, allows the retry, and resets after compaction", () => {
+    const root = setupPiSpecFixture();
+    try {
+      const { handlers, ctx } = startSpecExtension(root);
+      const toolCall = handlers.get("tool_call");
+      const editEvent = () => ({
+        toolName: "edit",
+        input: { path: "src/demo.ts", edits: [] },
+      });
+
+      const first = toolCall?.(editEvent(), ctx) as
+        | { block?: boolean; reason?: string }
+        | undefined;
+      expect(first?.block).toBe(true);
+      expect(first?.reason).toContain("PI_SPEC_RULE");
+      expect(first?.reason).toContain("retry");
+
+      expect(toolCall?.(editEvent(), ctx)).toBeUndefined();
+
+      handlers.get("session_compact")?.(
+        { type: "session_compact", reason: "manual" },
+        ctx,
+      );
+
+      const afterCompact = toolCall?.(
+        { toolName: "write", input: { path: "src/demo.ts", content: "x" } },
+        ctx,
+      ) as { block?: boolean; reason?: string } | undefined;
+      expect(afterCompact?.block).toBe(true);
+
+      const events = hookEvents(root);
+      expect(events[0]).toMatchObject({
+        hook_event_name: "PreToolUse",
+        tool_name: "Edit",
+        tool_input: { file_path: "src/demo.ts" },
+        session_id: "pi-spec-session",
+        cwd: root,
+      });
+      expect(events[2]).toMatchObject({
+        hook_event_name: "SessionStart",
+        source: "compact",
+        session_id: "pi-spec-session",
+      });
+      expect(events[3]).toMatchObject({ tool_name: "Write" });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not run the spec hook for non-edit tools or when hooks are disabled", () => {
+    const root = setupPiSpecFixture();
+    try {
+      const { handlers, ctx } = startSpecExtension(root);
+      const toolCall = handlers.get("tool_call");
+      expect(
+        toolCall?.({ toolName: "read", input: { path: "src/demo.ts" } }, ctx),
+      ).toBeUndefined();
+      expect(
+        toolCall?.({ toolName: "edit", input: { path: "  " } }, ctx),
+      ).toBeUndefined();
+      expect(hookEvents(root)).toHaveLength(0);
+
+      const disabled = loadExtensionInternals(root, { TRELLIS_HOOKS: "0" });
+      const disabledHandlers = new Map<
+        string,
+        (event: unknown, ctx?: unknown) => unknown
+      >();
+      disabled.trellisExtension({
+        registerTool: vi.fn(),
+        registerShortcut: vi.fn(),
+        on(event, handler) {
+          disabledHandlers.set(event, handler);
+        },
+      });
+      expect(
+        disabledHandlers.get("tool_call")?.(
+          { toolName: "edit", input: { path: "src/demo.ts", edits: [] } },
+          ctx,
+        ),
+      ).toBeUndefined();
+      expect(hookEvents(root)).toHaveLength(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("ships the shared spec hook under .pi/hooks and the extension invokes it", () => {
+    const templates = collectPiTemplates();
+    expect(templates.get(".pi/hooks/inject-spec-context.py")).toContain(
+      "def main()",
+    );
+    expect(templates.get(".pi/extensions/trellis/index.ts")).toMatch(
+      /join\(root, "\.pi", "hooks", "inject-spec-context\.py"\)/,
+    );
+  });
+});
