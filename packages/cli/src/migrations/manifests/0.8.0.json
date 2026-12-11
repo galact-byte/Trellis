@@ -1,0 +1,9 @@
+{
+  "version": "0.8.0",
+  "description": "galact-byte fork first release (placeholder, finalized before publish)",
+  "breaking": false,
+  "recommendMigrate": false,
+  "changelog": "TBD",
+  "migrations": [],
+  "notes": "Run `npm install -g @galact-byte/trellis` then `trellis update`."
+}

@@ -1,3 +1,3 @@
 {
-  "packages/cli/src/**/*.ts": ["pnpm --filter @mindfoldhq/trellis exec eslint --fix", "pnpm --filter @mindfoldhq/trellis exec prettier --write"]
+  "packages/cli/src/**/*.ts": ["pnpm --filter @galact-byte/trellis exec eslint --fix", "pnpm --filter @galact-byte/trellis exec prettier --write"]
 }
