@@ -53,6 +53,14 @@ function getHashesPath(cwd: string): string {
 }
 
 /**
+ * Whether the hashes file exists. Init writes it after every generated file is
+ * on disk, so its absence marks an init that never finished.
+ */
+export function hasHashesFile(cwd: string): boolean {
+  return fs.existsSync(getHashesPath(cwd));
+}
+
+/**
  * Normalize all keys of a hashes record to POSIX form.
  */
 function normalizeHashKeys(hashes: TemplateHashes): TemplateHashes {

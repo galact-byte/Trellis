@@ -194,6 +194,30 @@ export function detectProjectType(cwd: string): ProjectType {
   return "unknown";
 }
 
+const LICENSE_FILE_PATTERN = /^(licen[cs]e|copying|notice)(\.[a-z0-9]+)?$/i;
+
+/**
+ * Whether the directory holds anything a spec could be written from.
+ *
+ * Hidden entries (VCS and AI tool config dirs), root Markdown docs and license
+ * files do not count: an otherwise empty repo with only a README has no code
+ * patterns to document yet.
+ */
+export function hasProjectContent(cwd: string): boolean {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(cwd, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  return entries.some((entry) => {
+    if (entry.name.startsWith(".")) return false;
+    if (entry.isDirectory()) return true;
+    if (/\.md$/i.test(entry.name)) return false;
+    return !LICENSE_FILE_PATTERN.test(entry.name);
+  });
+}
+
 /**
  * Get human-readable description of project type
  */

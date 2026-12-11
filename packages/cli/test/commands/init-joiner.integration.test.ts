@@ -93,7 +93,13 @@ describe("init() joiner onboarding", () => {
     );
   }
 
-  it("#1 empty cwd + init → creator bootstrap task created", async () => {
+  /** Helper: give the project real code so init expects a bootstrap task. */
+  function writeSourceFile(): void {
+    fs.writeFileSync(path.join(tmpDir, "main.py"), "print('hi')\n", "utf-8");
+  }
+
+  it("#1 cwd with code + init → creator bootstrap task created", async () => {
+    writeSourceFile();
     await init({ yes: true, user: "alice" });
 
     const bootstrap = path.join(
@@ -165,6 +171,7 @@ describe("init() joiner onboarding", () => {
     // second run uses `--yes` alone (no --force, no --skip-existing) to recover.
     // Without the empty-tasks early-bypass at init.ts:931, this command would
     // route through handleReinit and mis-create a joiner task.
+    writeSourceFile();
     const workflow = path.join(tmpDir, DIR_NAMES.WORKFLOW);
     fs.mkdirSync(path.join(workflow, DIR_NAMES.TASKS), { recursive: true });
     fs.mkdirSync(path.join(workflow, DIR_NAMES.SPEC), { recursive: true });
@@ -184,6 +191,7 @@ describe("init() joiner onboarding", () => {
     // Same recovery scenario but with --force, which bypasses handleReinit
     // via the original guard rather than the empty-tasks bypass. Both paths
     // must converge on bootstrap creation.
+    writeSourceFile();
     const workflow = path.join(tmpDir, DIR_NAMES.WORKFLOW);
     fs.mkdirSync(path.join(workflow, DIR_NAMES.TASKS), { recursive: true });
     fs.mkdirSync(path.join(workflow, DIR_NAMES.SPEC), { recursive: true });
@@ -197,6 +205,24 @@ describe("init() joiner onboarding", () => {
     expect(
       fs.existsSync(path.join(tmpDir, PATHS.TASKS, "00-join-alice")),
     ).toBe(false);
+  });
+
+  it("#2d issue #204 in an empty project: no hash snapshot → recovers without joiner or bootstrap task", async () => {
+    // An empty project never gets a bootstrap task, so empty tasks/ alone is
+    // not proof of an aborted init. A missing .template-hashes.json still is:
+    // init writes it only after every generated file is on disk.
+    const workflow = path.join(tmpDir, DIR_NAMES.WORKFLOW);
+    fs.mkdirSync(path.join(workflow, DIR_NAMES.TASKS), { recursive: true });
+    fs.mkdirSync(path.join(workflow, DIR_NAMES.SPEC), { recursive: true });
+    fs.mkdirSync(path.join(workflow, DIR_NAMES.WORKSPACE), { recursive: true });
+
+    await init({ yes: true, user: "alice" });
+
+    expect(fs.readdirSync(path.join(tmpDir, PATHS.TASKS))).toEqual([]);
+    expect(
+      fs.existsSync(path.join(workflow, ".template-hashes.json")),
+    ).toBe(true);
+    expect(fs.existsSync(path.join(workflow, "workflow.md"))).toBe(true);
   });
 
   it("#3 existing .trellis/ + .developer → no task created", async () => {

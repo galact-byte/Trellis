@@ -1078,30 +1078,34 @@ describe("init() integration", () => {
     expect(Object.keys(hashes).length).toBeGreaterThan(0);
   });
 
-  it("#10 creates spec templates for backend, frontend, and guides", async () => {
+  /** Spec layer directories (everything under spec/ except guides/). */
+  function listSpecLayers(specDir: string): string[] {
+    return fs
+      .readdirSync(specDir)
+      .filter((name) => name !== "guides")
+      .sort();
+  }
+
+  it("#10 empty project: spec contains only the thinking guides", async () => {
     await init({ yes: true });
 
     const specDir = path.join(tmpDir, PATHS.SPEC);
-    expect(fs.existsSync(path.join(specDir, "backend", "index.md"))).toBe(true);
-    expect(fs.existsSync(path.join(specDir, "frontend", "index.md"))).toBe(
-      true,
-    );
     expect(fs.existsSync(path.join(specDir, "guides", "index.md"))).toBe(true);
+    expect(listSpecLayers(specDir)).toEqual([]);
   });
 
-  it("#11 backend project init skips frontend spec templates", async () => {
+  it("#11 backend project init writes no placeholder spec layers", async () => {
     // go.mod triggers detectProjectType → "backend"
     fs.writeFileSync(path.join(tmpDir, "go.mod"), "module example.com/app\n");
 
     await init({ yes: true });
 
     const specDir = path.join(tmpDir, PATHS.SPEC);
-    expect(fs.existsSync(path.join(specDir, "backend", "index.md"))).toBe(true);
-    expect(fs.existsSync(path.join(specDir, "frontend"))).toBe(false);
+    expect(listSpecLayers(specDir)).toEqual([]);
     expect(fs.existsSync(path.join(specDir, "guides", "index.md"))).toBe(true);
   });
 
-  it("#12 frontend project init skips backend spec templates", async () => {
+  it("#12 frontend project init writes no placeholder spec layers", async () => {
     // vite.config.ts triggers detectProjectType → "frontend"
     fs.writeFileSync(
       path.join(tmpDir, "vite.config.ts"),
@@ -1111,11 +1115,42 @@ describe("init() integration", () => {
     await init({ yes: true });
 
     const specDir = path.join(tmpDir, PATHS.SPEC);
-    expect(fs.existsSync(path.join(specDir, "frontend", "index.md"))).toBe(
-      true,
-    );
-    expect(fs.existsSync(path.join(specDir, "backend"))).toBe(false);
+    expect(listSpecLayers(specDir)).toEqual([]);
     expect(fs.existsSync(path.join(specDir, "guides", "index.md"))).toBe(true);
+  });
+
+  it("#12a project with code: bootstrap task builds spec from real modules with paths", async () => {
+    // Plain Python project: no framework markers, detectProjectType → "unknown"
+    fs.writeFileSync(path.join(tmpDir, "main.py"), "print('hi')\n");
+
+    await init({ yes: true, user: "dev" });
+
+    const specDir = path.join(tmpDir, PATHS.SPEC);
+    expect(listSpecLayers(specDir)).toEqual([]);
+
+    const taskDir = path.join(tmpDir, PATHS.TASKS, "00-bootstrap-guidelines");
+    expect(fs.existsSync(taskDir)).toBe(true);
+    const taskJson = JSON.parse(
+      fs.readFileSync(path.join(taskDir, "task.json"), "utf-8"),
+    );
+    expect(taskJson.relatedFiles).toEqual([".trellis/spec/"]);
+
+    const prd = fs.readFileSync(path.join(taskDir, "prd.md"), "utf-8");
+    expect(prd).toContain("trellis-spec-bootstrap");
+    expect(prd).toContain("paths:");
+    expect(prd).toContain("- [ ] Declare `paths:` frontmatter on every spec file");
+    expect(prd).not.toContain("spec/backend");
+    expect(prd).not.toContain("spec/frontend");
+    expect(prd).not.toContain("Fill backend guidelines");
+    expect(prd).not.toContain("Fill frontend guidelines");
+  });
+
+  it("#12b empty project: no bootstrap task is created", async () => {
+    await init({ yes: true, user: "dev" });
+
+    const tasksDir = path.join(tmpDir, PATHS.TASKS);
+    expect(fs.existsSync(tasksDir)).toBe(true);
+    expect(fs.readdirSync(tasksDir)).toEqual([]);
   });
 
   // ===========================================================================
@@ -1146,7 +1181,7 @@ describe("init() integration", () => {
     }
   }
 
-  it("#13 monorepo: creates per-package spec directories", async () => {
+  it("#13 monorepo: writes no per-package placeholder spec", async () => {
     // @app/web: vite.config.ts → frontend (package.json also present → still frontend)
     // @app/api: package.json + go.mod → fullstack (both indicators present)
     setupPnpmWorkspace(tmpDir, [
@@ -1161,30 +1196,10 @@ describe("init() integration", () => {
     await init({ yes: true });
 
     const specDir = path.join(tmpDir, PATHS.SPEC);
-    // Per-package spec dirs created with sanitized names (scope stripped)
-    expect(fs.existsSync(path.join(specDir, "web"))).toBe(true);
-    expect(fs.existsSync(path.join(specDir, "api"))).toBe(true);
-
-    // web: frontend (vite.config.ts) → has frontend/, no backend/
-    expect(
-      fs.existsSync(path.join(specDir, "web", "frontend", "index.md")),
-    ).toBe(true);
-    expect(fs.existsSync(path.join(specDir, "web", "backend"))).toBe(false);
-
-    // api: fullstack (package.json + go.mod) → has both backend/ and frontend/
-    expect(
-      fs.existsSync(path.join(specDir, "api", "backend", "index.md")),
-    ).toBe(true);
-    expect(
-      fs.existsSync(path.join(specDir, "api", "frontend", "index.md")),
-    ).toBe(true);
-
-    // Guides still created (shared)
+    // Package specs are written by the bootstrap task from real code, not
+    // pre-seeded with generic frontend/backend placeholders.
+    expect(listSpecLayers(specDir)).toEqual([]);
     expect(fs.existsSync(path.join(specDir, "guides", "index.md"))).toBe(true);
-
-    // Global backend/frontend should NOT exist (monorepo mode)
-    expect(fs.existsSync(path.join(specDir, "backend"))).toBe(false);
-    expect(fs.existsSync(path.join(specDir, "frontend"))).toBe(false);
   });
 
   it("#14 monorepo: writes packages section to config.yaml", async () => {
@@ -1242,8 +1257,12 @@ describe("init() integration", () => {
     expect(prd).toContain("core");
     expect(prd).toContain("ui");
     expect(prd).toContain("spec/");
-    expect(prd).toContain("- [ ] Fill guidelines for core");
-    expect(prd).toContain("- [ ] Fill guidelines for ui");
+    expect(prd).toContain("- [ ] Write spec for core (`.trellis/spec/core/`)");
+    expect(prd).toContain("- [ ] Write spec for ui (`.trellis/spec/ui/`)");
+    expect(prd).toContain("paths:");
+    expect(prd).toContain("packages/core");
+    expect(prd).not.toContain("/backend/");
+    expect(prd).not.toContain("/frontend/");
     expect(prd).toContain(
       `${expectedPythonCmd} ./.trellis/scripts/task.py finish`,
     );
@@ -1258,12 +1277,8 @@ describe("init() integration", () => {
     await init({ yes: true, monorepo: false });
 
     const specDir = path.join(tmpDir, PATHS.SPEC);
-    // Single-repo spec (global backend + frontend), no per-package dirs
-    expect(fs.existsSync(path.join(specDir, "backend", "index.md"))).toBe(true);
-    expect(fs.existsSync(path.join(specDir, "frontend", "index.md"))).toBe(
-      true,
-    );
-    expect(fs.existsSync(path.join(specDir, "a"))).toBe(false);
+    // Single-repo mode: guides only, no per-package dirs
+    expect(listSpecLayers(specDir)).toEqual([]);
 
     // config.yaml should NOT have packages: section
     const configContent = fs.readFileSync(
@@ -1609,8 +1624,9 @@ describe("init() integration", () => {
   });
 
   it("#28 reinit add-platform: statusLine confirm fires for newly added claude", async () => {
-    // user is required so the bootstrap task is created — otherwise the second
-    // init routes through the aborted-init recovery instead of handleReinit
+    // Empty project: no bootstrap task is created, and the empty tasks/ dir
+    // must not be mistaken for an aborted init — the second init still has to
+    // route through handleReinit.
     await init({ yes: true, cursor: true, user: "alice" });
     expect(fs.existsSync(path.join(tmpDir, ".claude"))).toBe(false);
 

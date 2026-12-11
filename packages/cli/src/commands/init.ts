@@ -32,11 +32,16 @@ import { emptyTaskJson, type TaskJson } from "../utils/task-json.js";
 import {
   detectProjectType,
   detectMonorepo,
+  hasProjectContent,
   sanitizePkgName,
   type ProjectType,
   type DetectedPackage,
 } from "../utils/project-detector.js";
-import { initializeHashes, removeHash } from "../utils/template-hash.js";
+import {
+  hasHashesFile,
+  initializeHashes,
+  removeHash,
+} from "../utils/template-hash.js";
 import {
   NATIVE_WORKFLOW_ID,
   resolveWorkflowTemplate,
@@ -340,78 +345,89 @@ function writeTaskSkeleton(
 }
 
 /**
- * Compute the bootstrap checklist items (previously stored as structured
- * `subtasks: [{name, status}]` in task.json). Per task 04-21-task-schema-unify
- * (D1), these live as markdown `- [ ]` items in prd.md instead, so task.json
- * stays canonical with `subtasks: string[]` (child task dir names, same as
- * task_store.py).
+ * Bootstrap checklist items, rendered as markdown `- [ ]` items in prd.md
+ * (task.json keeps the canonical `subtasks: string[]` of child task dirs).
  */
-function getBootstrapChecklistItems(
-  projectType: ProjectType,
-  packages?: DetectedPackage[],
-): string[] {
+function getBootstrapChecklistItems(packages?: DetectedPackage[]): string[] {
+  const items = ["Import rules from existing convention docs"];
   if (packages && packages.length > 0) {
-    const items = packages.map((pkg) => `Fill guidelines for ${pkg.name}`);
-    items.push("Add code examples");
-    return items;
+    for (const pkg of packages) {
+      items.push(
+        `Write spec for ${pkg.name} (\`.trellis/spec/${sanitizePkgName(pkg.name)}/\`)`,
+      );
+    }
+  } else {
+    items.push("Write spec files for the real modules and layers");
   }
-  if (projectType === "frontend") {
-    return ["Fill frontend guidelines", "Add code examples"];
-  }
-  if (projectType === "backend") {
-    return ["Fill backend guidelines", "Add code examples"];
-  }
-  return [
-    "Fill backend guidelines",
-    "Fill frontend guidelines",
-    "Add code examples",
-  ];
+  items.push(
+    "Declare `paths:` frontmatter on every spec file",
+    "List the final spec files in each `index.md`",
+  );
+  return items;
 }
 
-function getBootstrapRelatedFiles(
-  projectType: ProjectType,
-  packages?: DetectedPackage[],
-): string[] {
+function getBootstrapRelatedFiles(packages?: DetectedPackage[]): string[] {
   if (packages && packages.length > 0) {
     return packages.map((pkg) => `.trellis/spec/${sanitizePkgName(pkg.name)}/`);
   }
-  if (projectType === "frontend") {
-    return [".trellis/spec/frontend/"];
+  return [".trellis/spec/"];
+}
+
+function getBootstrapLayoutSection(packages?: DetectedPackage[]): string {
+  if (!packages || packages.length === 0) {
+    return `Group spec files by the project's real modules or layers, one
+directory per group:
+
+\`\`\`
+.trellis/spec/<group>/index.md      # lists the group's spec files
+.trellis/spec/<group>/<topic>.md    # one convention topic per file
+\`\`\`
+
+Name groups after what the code actually has (for example \`cli\`, \`api\`,
+\`web\`, \`worker\`, \`scripts\`). Do not create a group the code has no
+evidence for.
+`;
   }
-  if (projectType === "backend") {
-    return [".trellis/spec/backend/"];
-  }
-  return [".trellis/spec/backend/", ".trellis/spec/frontend/"];
+
+  const rows = packages
+    .map((pkg) => {
+      const specName = sanitizePkgName(pkg.name);
+      return `| ${pkg.name} | \`${pkg.path}/\` | \`.trellis/spec/${specName}/<group>/\` | \`${pkg.path}/**\` |`;
+    })
+    .join("\n");
+
+  return `This is a monorepo. Each package gets its own spec directory, split
+into groups only where the package really has distinct layers:
+
+| Package | Source | Spec directory | \`paths:\` stays under |
+|---------|--------|----------------|------------------------|
+${rows}
+
+Each group directory has an \`index.md\` listing its spec files plus one file
+per convention topic.
+`;
 }
 
 function getBootstrapPrdContent(
-  projectType: ProjectType,
   pythonCmd: string,
   packages?: DetectedPackage[],
 ): string {
-  const checklistItems = getBootstrapChecklistItems(projectType, packages);
-  const checklistMarkdown = checklistItems
+  const checklistMarkdown = getBootstrapChecklistItems(packages)
     .map((item) => `- [ ] ${item}`)
     .join("\n");
 
-  const header = `# Bootstrap Task: Fill Project Development Guidelines
+  return `# Bootstrap Task: Write Project Spec From Real Code
 
 **You (the AI) are running this task. The developer does not read this file.**
 
-The developer just ran \`trellis init\` on this project for the first time.
-\`.trellis/\` now exists with empty spec scaffolding, and this bootstrap task
-exists under \`.trellis/tasks/\`. When they want to work on it, they should start
-this task from a session that provides Trellis session identity.
+The developer just ran \`trellis init\` on a project that already has code.
+\`.trellis/spec/\` holds only the thinking guides; no project spec exists yet.
+Your job is to write spec files that describe how this codebase actually
+works, so future sessions follow the team's patterns instead of generic ones.
 
-**Your job**: help them populate \`.trellis/spec/\` with the team's real
-coding conventions. Every future AI session — this project's
-\`trellis-implement\` and \`trellis-check\` sub-agents — auto-loads spec files
-listed in per-task jsonl manifests. Empty spec = sub-agents write generic
-code. Real spec = sub-agents match the team's actual patterns.
-
-Don't dump instructions. Open with a short greeting, figure out if the repo
-has any existing convention docs (CLAUDE.md, .cursorrules, etc.), and drive
-the rest conversationally.
+Load the \`trellis-spec-bootstrap\` skill and follow its workflow. Open with a
+short greeting, ask whether the repo has convention docs you should import,
+and drive the rest conversationally.
 
 ---
 
@@ -421,151 +437,59 @@ ${checklistMarkdown}
 
 ---
 
-## Spec files to populate
-`;
+## Where specs go
 
-  const backendSection = `
+${getBootstrapLayoutSection(packages)}
+\`.trellis/spec/guides/\` already contains general thinking guides. Leave them
+unless something clearly does not fit this project.
 
-### Backend guidelines
+## Declare \`paths:\` on every spec file
 
-| File | What to document |
-|------|------------------|
-| \`.trellis/spec/backend/directory-structure.md\` | Where different file types go (routes, services, utils) |
-| \`.trellis/spec/backend/database-guidelines.md\` | ORM, migrations, query patterns, naming conventions |
-| \`.trellis/spec/backend/error-handling.md\` | How errors are caught, logged, and returned |
-| \`.trellis/spec/backend/logging-guidelines.md\` | Log levels, format, what to log |
-| \`.trellis/spec/backend/quality-guidelines.md\` | Code review standards, testing requirements |
-`;
+Each spec file starts with frontmatter naming the source files it governs:
 
-  const frontendSection = `
-
-### Frontend guidelines
-
-| File | What to document |
-|------|------------------|
-| \`.trellis/spec/frontend/directory-structure.md\` | Component/page/hook organization |
-| \`.trellis/spec/frontend/component-guidelines.md\` | Component patterns, props conventions |
-| \`.trellis/spec/frontend/hook-guidelines.md\` | Custom hook naming, patterns |
-| \`.trellis/spec/frontend/state-management.md\` | State library, patterns, what goes where |
-| \`.trellis/spec/frontend/type-safety.md\` | TypeScript conventions, type organization |
-| \`.trellis/spec/frontend/quality-guidelines.md\` | Linting, testing, accessibility |
-`;
-
-  const footer = `
-
-### Thinking guides (already populated)
-
-\`.trellis/spec/guides/\` contains general thinking guides pre-filled with
-best practices. Customize only if something clearly doesn't fit this project.
-
+\`\`\`markdown
 ---
+description: one line on what this spec covers
+paths:
+  - src/api/**
+  - src/db/migrations/*.sql
+---
+\`\`\`
+
+Globs are repo-relative POSIX paths: \`*\` stays within one segment, \`**\`
+spans any depth, and a trailing \`/\` means everything below. Point each glob
+at code the spec really describes; a spec without \`paths:\` is reachable only
+through its \`index.md\`, so it will not be loaded when a matching file is
+edited.
 
 ## How to fill the spec
 
-### Step 1: Import from existing convention files first (preferred)
-
-Search the repo for existing convention docs. If any exist, read them and
-extract the relevant rules into the matching \`.trellis/spec/\` files —
-usually much faster than documenting from scratch.
-
-| File / Directory | Tool |
-|------|------|
-| \`CLAUDE.md\` / \`CLAUDE.local.md\` | Claude Code |
-| \`AGENTS.md\` | Codex / Claude Code / agent-compatible tools |
-| \`.cursorrules\` | Cursor |
-| \`.cursor/rules/*.mdc\` | Cursor (rules directory) |
-| \`.windsurfrules\` | Windsurf |
-| \`.clinerules\` | Cline |
-| \`.roomodes\` | Roo Code |
-| \`.github/copilot-instructions.md\` | GitHub Copilot |
-| \`.vscode/settings.json\` → \`github.copilot.chat.codeGeneration.instructions\` | VS Code Copilot |
-| \`CONVENTIONS.md\` / \`.aider.conf.yml\` | aider |
-| \`CONTRIBUTING.md\` | General project conventions |
-| \`.editorconfig\` | Editor formatting rules |
-
-### Step 2: Analyze the codebase for anything not covered by existing docs
-
-Scan real code to discover patterns. Before writing each spec file:
-- Find 2-3 real examples of each pattern in the codebase.
-- Reference real file paths (not hypothetical ones).
-- Document anti-patterns the team clearly avoids.
-
-### Step 3: Document reality, not ideals
-
-**Critical**: write what the code *actually does*, not what it should do.
-Sub-agents match the spec, so aspirational patterns that don't exist in the
-codebase will cause sub-agents to write code that looks out of place.
-
-If the team has known tech debt, document the current state — improvement
-is a separate conversation, not a bootstrap concern.
-
----
-
-## Quick explainer of the runtime (share when they ask "why do we need spec at all")
-
-- Every AI coding task spawns two sub-agents: \`trellis-implement\` (writes
-  code) and \`trellis-check\` (verifies quality).
-- Each task has \`implement.jsonl\` / \`check.jsonl\` manifests listing which
-  spec files to load.
-- The platform hook auto-injects those spec files + the task's \`prd.md\`
-  into every sub-agent prompt, so the sub-agent codes/reviews per team
-  conventions without anyone pasting them manually.
-- Source of truth: \`.trellis/spec/\`. That's why filling it well now pays
-  off forever.
+1. **Import existing conventions first.** Read \`AGENTS.md\`, \`CLAUDE.md\`,
+   \`.cursorrules\`, \`.cursor/rules/\`, \`.github/copilot-instructions.md\`,
+   \`CONTRIBUTING.md\`, \`.editorconfig\` and similar files, and move their
+   rules into the matching spec files.
+2. **Analyze the code for the rest.** Find 2-3 real examples of each pattern,
+   cite real file paths, and note anti-patterns the team avoids.
+3. **Document reality, not ideals.** Write what the code does today. Known
+   tech debt is recorded as current state, not rewritten as aspiration.
+4. **Leave no placeholders.** Delete topics that do not apply instead of
+   leaving empty headings.
 
 ---
 
 ## Completion
 
-When the developer confirms the checklist items above are done with real
-examples (not placeholders), guide them to run:
+When the developer confirms the checklist is done with real examples, guide
+them to run:
 
 \`\`\`bash
 ${pythonCmd} ./.trellis/scripts/task.py finish
 ${pythonCmd} ./.trellis/scripts/task.py archive 00-bootstrap-guidelines
 \`\`\`
 
-After archive, every new developer who joins this project will get a
+After archive, every new developer who joins this project gets a
 \`00-join-<slug>\` onboarding task instead of this bootstrap task.
-
----
-
-## Suggested opening line
-
-"Welcome to Trellis! Your init just set me up to help you fill the project
-spec — a one-time setup so every future AI session follows the team's
-conventions instead of writing generic code. Before we start, do you have
-any existing convention docs (CLAUDE.md, .cursorrules, CONTRIBUTING.md,
-etc.) I can pull from, or should I scan the codebase from scratch?"
 `;
-
-  let content = header;
-
-  if (packages && packages.length > 0) {
-    // Monorepo: generate per-package sections
-    for (const pkg of packages) {
-      const pkgType = pkg.type === "unknown" ? "fullstack" : pkg.type;
-      const specName = sanitizePkgName(pkg.name);
-      content += `\n### Package: ${pkg.name} (\`spec/${specName}/\`)\n`;
-      if (pkgType !== "frontend") {
-        content += `\n- Backend guidelines: \`.trellis/spec/${specName}/backend/\`\n`;
-      }
-      if (pkgType !== "backend") {
-        content += `\n- Frontend guidelines: \`.trellis/spec/${specName}/frontend/\`\n`;
-      }
-    }
-  } else if (projectType === "frontend") {
-    content += frontendSection;
-  } else if (projectType === "backend") {
-    content += backendSection;
-  } else {
-    // fullstack
-    content += backendSection;
-    content += frontendSection;
-  }
-  content += footer;
-
-  return content;
 }
 
 function getBootstrapTaskJson(
@@ -574,7 +498,7 @@ function getBootstrapTaskJson(
   packages?: DetectedPackage[],
 ): TaskJson {
   const today = new Date().toISOString().split("T")[0];
-  const relatedFiles = getBootstrapRelatedFiles(projectType, packages);
+  const relatedFiles = getBootstrapRelatedFiles(packages);
 
   // Canonical 24-field shape via emptyTaskJson factory.
   // Checklist items (previously stored as structured `subtasks`) are now
@@ -607,7 +531,7 @@ function createBootstrapTask(
   packages?: DetectedPackage[],
 ): boolean {
   const taskJson = getBootstrapTaskJson(developer, projectType, packages);
-  const prdContent = getBootstrapPrdContent(projectType, pythonCmd, packages);
+  const prdContent = getBootstrapPrdContent(pythonCmd, packages);
   return writeTaskSkeleton(cwd, BOOTSTRAP_TASK_NAME, taskJson, prdContent);
 }
 
@@ -1125,6 +1049,9 @@ export async function init(options: InitOptions): Promise<void> {
   const hadDeveloperFileAtStart = fs.existsSync(
     path.join(cwd, DIR_NAMES.WORKFLOW, FILE_NAMES.DEVELOPER),
   );
+  // Checked before init writes anything, so generated platform files never
+  // count as project content.
+  const hadProjectContentAtStart = hasProjectContent(cwd);
 
   // Generate ASCII art banner dynamically using FIGlet "Rebel" font
   const banner = figlet.textSync("Trellis", { font: "Rebel" });
@@ -1189,8 +1116,12 @@ export async function init(options: InitOptions): Promise<void> {
   // to the full flow so the main-dispatch tasksEmpty fallback fires —
   // handleReinit's joiner branch would otherwise mis-route the recovery.
   const tasksDirEarly = path.join(cwd, PATHS.TASKS);
+  // An empty project never gets a bootstrap task, so there an empty tasks/
+  // only signals an aborted init when init never wrote its hash snapshot.
   const tasksEmptyEarly =
-    !fs.existsSync(tasksDirEarly) || fs.readdirSync(tasksDirEarly).length === 0;
+    (!fs.existsSync(tasksDirEarly) ||
+      fs.readdirSync(tasksDirEarly).length === 0) &&
+    (hadProjectContentAtStart || !hasHashesFile(cwd));
   const hasTemplateRequest = !!options.template || !!options.registry;
 
   if (
@@ -2021,18 +1952,18 @@ export async function init(options: InitOptions): Promise<void> {
     // Runs OUTSIDE the init_developer try/catch (which uses stdio: "pipe")
     // so joiner failures surface as warnings instead of being silently
     // swallowed.
-    const tasksDir = path.join(cwd, PATHS.TASKS);
-    const tasksEmpty =
-      !fs.existsSync(tasksDir) || fs.readdirSync(tasksDir).length === 0;
-
-    if (isFirstInit || tasksEmpty) {
-      createBootstrapTask(
-        cwd,
-        developerName,
-        pythonCmd,
-        projectType,
-        monorepoPackages,
-      );
+    if (isFirstInit || tasksEmptyEarly) {
+      // Specs are written from real code; an empty project has nothing to
+      // bootstrap from yet.
+      if (hadProjectContentAtStart) {
+        createBootstrapTask(
+          cwd,
+          developerName,
+          pythonCmd,
+          projectType,
+          monorepoPackages,
+        );
+      }
     } else if (!hadDeveloperFileAtStart) {
       try {
         if (!createJoinerOnboardingTask(cwd, developerName, pythonCmd)) {

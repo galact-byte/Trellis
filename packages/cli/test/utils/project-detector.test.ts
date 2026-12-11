@@ -5,6 +5,7 @@ import os from "node:os";
 import {
   detectProjectType,
   detectMonorepo,
+  hasProjectContent,
   sanitizePkgName,
   getProjectTypeDescription,
   type DetectedPackage,
@@ -181,6 +182,48 @@ describe("detectProjectType", () => {
 // =============================================================================
 // detectMonorepo — needs temp directory with workspace configs
 // =============================================================================
+
+describe("hasProjectContent", () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-content-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("returns false for an empty directory", () => {
+    expect(hasProjectContent(tmpDir)).toBe(false);
+  });
+
+  it("returns false for a missing directory", () => {
+    expect(hasProjectContent(path.join(tmpDir, "missing"))).toBe(false);
+  });
+
+  it("ignores hidden entries, root Markdown docs and license files", () => {
+    fs.mkdirSync(path.join(tmpDir, ".git"));
+    fs.mkdirSync(path.join(tmpDir, ".trellis", "spec"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, ".claude"));
+    fs.writeFileSync(path.join(tmpDir, ".gitignore"), "node_modules\n");
+    fs.writeFileSync(path.join(tmpDir, "README.md"), "# app\n");
+    fs.writeFileSync(path.join(tmpDir, "AGENTS.md"), "# agents\n");
+    fs.writeFileSync(path.join(tmpDir, "LICENSE"), "MIT\n");
+    expect(hasProjectContent(tmpDir)).toBe(false);
+  });
+
+  it("returns true for a plain source file without framework markers", () => {
+    fs.writeFileSync(path.join(tmpDir, "main.py"), "print('hi')\n");
+    expect(detectProjectType(tmpDir)).toBe("unknown");
+    expect(hasProjectContent(tmpDir)).toBe(true);
+  });
+
+  it("returns true for a non-hidden directory", () => {
+    fs.mkdirSync(path.join(tmpDir, "src"));
+    expect(hasProjectContent(tmpDir)).toBe(true);
+  });
+});
 
 describe("detectMonorepo", () => {
   let tmpDir: string;

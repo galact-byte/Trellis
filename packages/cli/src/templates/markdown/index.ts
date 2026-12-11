@@ -42,49 +42,6 @@ export const workflowGitignoreContent: string =
 // These are NOT dogfooded - they are generic templates for new projects
 // =============================================================================
 
-// Backend structure (multi-doc format)
-export const backendIndexContent: string = readLocalTemplate(
-  "spec/backend/index.md.txt",
-);
-export const backendDirectoryStructureContent: string = readLocalTemplate(
-  "spec/backend/directory-structure.md.txt",
-);
-export const backendDatabaseGuidelinesContent: string = readLocalTemplate(
-  "spec/backend/database-guidelines.md.txt",
-);
-export const backendLoggingGuidelinesContent: string = readLocalTemplate(
-  "spec/backend/logging-guidelines.md.txt",
-);
-export const backendQualityGuidelinesContent: string = readLocalTemplate(
-  "spec/backend/quality-guidelines.md.txt",
-);
-export const backendErrorHandlingContent: string = readLocalTemplate(
-  "spec/backend/error-handling.md.txt",
-);
-
-// Frontend structure (multi-doc format)
-export const frontendIndexContent: string = readLocalTemplate(
-  "spec/frontend/index.md.txt",
-);
-export const frontendDirectoryStructureContent: string = readLocalTemplate(
-  "spec/frontend/directory-structure.md.txt",
-);
-export const frontendTypeSafetyContent: string = readLocalTemplate(
-  "spec/frontend/type-safety.md.txt",
-);
-export const frontendHookGuidelinesContent: string = readLocalTemplate(
-  "spec/frontend/hook-guidelines.md.txt",
-);
-export const frontendComponentGuidelinesContent: string = readLocalTemplate(
-  "spec/frontend/component-guidelines.md.txt",
-);
-export const frontendQualityGuidelinesContent: string = readLocalTemplate(
-  "spec/frontend/quality-guidelines.md.txt",
-);
-export const frontendStateManagementContent: string = readLocalTemplate(
-  "spec/frontend/state-management.md.txt",
-);
-
 // Guides structure
 export const guidesIndexContent: string = readLocalTemplate(
   "spec/guides/index.md.txt",
