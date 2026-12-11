@@ -7880,6 +7880,49 @@ print(len(entries))
     );
   });
 
+  it("[fork-triage] no-task guidance does small tasks directly and creates larger tasks without a consent question", () => {
+    const templatesRoot = path.resolve(__dirname, "../src/templates");
+    const readTemplate = (rel: string) =>
+      fs.readFileSync(path.join(templatesRoot, rel), "utf-8");
+    const wf = templateWorkflowMd();
+    const noTask =
+      /\[workflow-state:no_task\]\s*\n([\s\S]+?)\n\s*\[\/workflow-state:no_task\]/.exec(
+        wf,
+      )?.[1] ?? "";
+    const triage = /### Request Triage\n([\s\S]+?)\n### /.exec(wf)?.[1] ?? "";
+    for (const [label, text] of [
+      ["no_task block", noTask],
+      ["Request Triage", triage],
+    ] as const) {
+      expect(text, label).toMatch(/small task[^\n]*directly/i);
+      expect(text, label).toMatch(/without asking/i);
+      expect(text, label).toMatch(/review[^\n]*before `task\.py start`/i);
+    }
+
+    const sessionStartSurfaces = [
+      "shared-hooks/session-start.py",
+      "codex/hooks/session-start.py",
+      "copilot/hooks/session-start.py",
+      "opencode/lib/session-utils.js",
+    ];
+    const consentFree = [
+      "trellis/workflow.md",
+      ...sessionStartSurfaces,
+      "common/skills/brainstorm.md",
+      "copilot/prompts/brainstorm.prompt.md",
+    ];
+    for (const rel of consentFree) {
+      expect(readTemplate(rel), rel).not.toMatch(
+        /task-creation consent|whether this turn should create|whether you may create|whether task creation and planning are allowed|ask the user if you can create/i,
+      );
+    }
+    for (const rel of sessionStartSurfaces) {
+      expect(readTemplate(rel), rel).toMatch(
+        /NO ACTIVE TASK[\s\S]{0,300}small task[^\n]*directly/i,
+      );
+    }
+  });
+
   it("[workflow-state-r3-completed] template workflow.md [workflow-state:completed] block is present and well-formed", () => {
     const wf = templateWorkflowMd();
     expect(wf).toMatch(

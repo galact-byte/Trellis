@@ -373,14 +373,15 @@ Which breadcrumbs actually fire in normal flow:
 
 **Test invariant** (`test/regression.test.ts`): workflow-state blocks must
 preserve the runtime gates that cannot be recovered from model memory:
-`no_task` triages and asks for task-creation consent; planning distinguishes
+`no_task` triages: small tasks are done directly without a task, larger tasks
+get a Trellis task without a permission question; planning distinguishes
 lightweight PRD-only tasks from complex tasks requiring `prd.md`, `design.md`,
 and `implement.md`; in-progress keeps the commit step reachable before
 `/trellis:finish-work`. See:
 
 - `test that workflow.md [workflow-state:in_progress] mentions commit (Phase 3.4)`
 - `test that workflow.md [workflow-state:planning] mentions planning artifact gate`
-- `test that workflow.md [workflow-state:no_task] asks for task-creation consent`
+- `[fork-triage] no-task guidance does small tasks directly and creates larger tasks without a consent question`
 
 ---
 

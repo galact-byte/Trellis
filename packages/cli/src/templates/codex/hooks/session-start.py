@@ -232,8 +232,9 @@ def _get_task_status(trellis_dir: Path, hook_input: dict) -> str:
     if not active.task_path:
         return (
             "Status: NO ACTIVE TASK\n"
-            "Next: Classify the current turn and ask for task-creation consent "
-            "before creating any Trellis task."
+            "Next: Classify the current turn. "
+            "Small task (conversation, single-file or local change): do it directly without a Trellis task. "
+            "Larger task: create a Trellis task without asking and plan; get a plan review before task.py start."
         )
 
     task_ref = active.task_path
