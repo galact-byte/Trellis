@@ -192,6 +192,85 @@ describe("omp templates", () => {
     expect(params).toEqual({ path: "README.md" });
   });
 
+  describe("sub-agent release gate on the task tool", () => {
+    async function gate(
+      root: string,
+      input: unknown,
+      userText?: string,
+    ): Promise<unknown> {
+      const handlers = captureOmpHandlers();
+      const ctx = {
+        cwd: root,
+        sessionManager: { getSessionId: () => "context_limits" },
+      };
+      if (userText !== undefined)
+        await handlers.get("input")?.(
+          { type: "input", text: userText, source: "interactive" },
+          ctx,
+        );
+      return handlers.get("tool_call")?.(
+        { type: "tool_call", toolName: "task", toolCallId: "t-1", input },
+        ctx,
+      );
+    }
+
+    it("blocks an unreleased Trellis dispatch and asks for a labelled self-check", async () => {
+      const { root } = makeOmpProject();
+      try {
+        const result = (await gate(
+          root,
+          { agent: "trellis-implement", task: "Implement it", solutionSpace: "" },
+          "继续",
+        )) as { block?: boolean; reason?: string } | undefined;
+        expect(result?.block).toBe(true);
+        expect(result?.reason).toContain("自检");
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("releases an explicit user request, a parallel batch, and a design-backed check", async () => {
+      const { root, taskDir } = makeOmpProject();
+      try {
+        expect(
+          await gate(
+            root,
+            { agent: "trellis-implement", task: "Implement it", solutionSpace: "" },
+            "用子代理实现这个任务",
+          ),
+        ).toBeUndefined();
+        expect(
+          await gate(root, {
+            context: "shared",
+            tasks: [
+              { agent: "trellis-implement", task: "A", solutionSpace: "" },
+              { agent: "trellis-implement", task: "B", solutionSpace: "" },
+            ],
+          }),
+        ).toBeUndefined();
+        const check = { agent: "trellis-check", task: "Check", solutionSpace: "" };
+        expect(
+          ((await gate(root, check)) as { block?: boolean } | undefined)?.block,
+        ).toBe(true);
+        fs.writeFileSync(path.join(taskDir, "design.md"), "# Design\n");
+        expect(await gate(root, check)).toBeUndefined();
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("leaves non-Trellis task agents alone", async () => {
+      const { root } = makeOmpProject();
+      try {
+        expect(
+          await gate(root, { agent: "explore", task: "Find it", solutionSpace: "" }),
+        ).toBeUndefined();
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+  });
+
   it("extension template contains session context injection markers", () => {
     const extension = getExtensionTemplate();
     // R1: Session start rich injection via get_context.py

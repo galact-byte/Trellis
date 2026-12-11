@@ -884,6 +884,63 @@ function detectAgentType(): AgentType {
    return null;
 }
 
+// ---------------------------------------------------------------------------
+// Sub-agent release gate
+// ---------------------------------------------------------------------------
+
+// The host task tool stays registered, so the decision is made on each call:
+// a Trellis sub-agent runs only for a check on a task that has design.md, a
+// batch of two or more independent tasks, or an explicit request in the
+// user's latest message. Non-Trellis agents are left to the host.
+const SUBAGENT_REQUEST_RE =
+   /子代理|子智能体|sub-?agents?|派发|派给|trellis-(?:implement|check|research)/i;
+const SUBAGENT_REFUSAL_RE =
+   /(?:不要|别|不用|无需|不必|禁止|不许)\s*(?:再)?\s*(?:使用|用|派|开|启动|调用)?\s*(?:任何)?\s*(?:子代理|子智能体|sub-?agents?)|\b(?:do\s+not|don'?t|never|no|without)\b[^.\n]{0,24}\bsub-?agents?\b/i;
+const SUBAGENT_NOT_RELEASED =
+   "Trellis did not release a sub-agent for this call. Sub-agents are released only for: " +
+   "(1) trellis-check on a task that has design.md, " +
+   "(2) a batch of two or more independent tasks, " +
+   "(3) an explicit request in the user's latest message.\n\n" +
+   "Do this work in the main session instead. For a check, review the changes yourself " +
+   "and label the result 「自检」 (self-check).";
+
+function userRequestsSubagent(text?: string): boolean {
+   if (!text) return false;
+   return SUBAGENT_REQUEST_RE.test(text) && !SUBAGENT_REFUSAL_RE.test(text);
+}
+
+function trellisAgentName(agent: unknown): string | null {
+   if (typeof agent !== "string") return null;
+   const name = agent.trim();
+   const full = name.startsWith("trellis-") ? name : `trellis-${name}`;
+   return TRELLIS_AGENTS.has(full) ? full : null;
+}
+
+function taskToolAgents(input: unknown): unknown[] {
+   if (!input || typeof input !== "object") return [];
+   const params = input as { agent?: unknown; tasks?: unknown };
+   if (Array.isArray(params.tasks))
+      return params.tasks.map((t) => (t && typeof t === "object" ? (t as { agent?: unknown }).agent : undefined));
+   return [params.agent];
+}
+
+function subagentBlockReason(
+   projectRoot: string,
+   contextKey: string | null,
+   input: unknown,
+   lastPrompt?: string,
+): string | null {
+   const agents = taskToolAgents(input).map(trellisAgentName);
+   if (!agents.some((a) => a !== null)) return null;
+   if (agents.length >= 2) return null;
+   if (agents[0] === "trellis-check") {
+      const { taskDir } = resolveActiveTaskStatus(projectRoot, contextKey);
+      if (taskDir && existsSync(join(taskDir, "design.md"))) return null;
+   }
+   if (userRequestsSubagent(lastPrompt)) return null;
+   return SUBAGENT_NOT_RELEASED;
+}
+
 interface TaskContextCache {
    projectRoot: string;
    taskDir: string;
@@ -907,6 +964,8 @@ export default function(pi: ExtensionAPI): void {
    // compaction has occurred since last injection.
    let lastCompactionTs = 0;
    let lastInjectionTs = 0;
+   // Latest user input per context key, read by the sub-agent release gate.
+   const lastUserPrompt = new Map<string, string>();
 
    const rememberContextKey = (ctx?: { sessionManager?: { getSessionId?: () => string | undefined; getSessionFile?: () => string | undefined } }): string | null => {
       const key = deriveContextKey(ctx);
@@ -1075,6 +1134,13 @@ export default function(pi: ExtensionAPI): void {
    // inject the session key through the shell-agnostic env field. An explicit
    // per-call value wins over the derived key.
    pi.on("tool_call", (event, ctx) => {
+      if (event.toolName === "task" && !isSubAgent) {
+         const root = projectRoot ?? findProjectRoot((ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd());
+         if (!root) return;
+         const key = rememberContextKey(ctx);
+         const reason = subagentBlockReason(root, key, event.input, lastUserPrompt.get(key ?? "default"));
+         return reason ? { block: true, reason } : undefined;
+      }
       if (event.toolName !== "bash") return;
       const contextKey = rememberContextKey(ctx);
       if (!contextKey) return;
@@ -1086,6 +1152,8 @@ export default function(pi: ExtensionAPI): void {
    });
 
    pi.on("input", async (event, ctx) => {
+      if (typeof event.text === "string")
+         lastUserPrompt.set(rememberContextKey(ctx) ?? "default", event.text);
       if (!projectRoot) {
          projectRoot = findProjectRoot(ctx.cwd);
       }

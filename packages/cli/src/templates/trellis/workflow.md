@@ -238,8 +238,8 @@ Sub-agent dispatch protocol applies to all platforms and all sub-agents, includi
 [workflow-state:in_progress]
 Tools: `trellis-implement` / `trellis-research` name sub-agent roles dispatched through your platform's sub-agent mechanism, not skills the main session loads itself (on Claude Code: use the Task/Agent tool, never the Skill tool). `trellis-update-spec` is a skill. `trellis-check` exists as both; prefer the Agent/role form when verifying after code changes.
 On DeepSeek Harness, role instructions ship as collision-free `trellis-agent-implement` / `trellis-agent-check` / `trellis-agent-research` skills under `.dsh/skills/`. The main session must not load them itself: tell the child to load the matching role skill exactly once. If `trellis_wait` is available, use the default background mode, do independent work, then call `trellis_wait` once per dependent child id and consume each native settlement notice before entering the dependent gate. If it is unavailable, dispatch every child with `run_in_background: false` from the outset. Do not poll, sleep, or start a background child without an event-driven wait path.
-Flow: `trellis-implement` -> `trellis-check` -> `trellis-update-spec` -> commit (Phase 3.4) -> `/trellis:finish-work`.
-Main-session default: dispatch implement/check sub-agents. Sub-agent self-exemption: if already running as `trellis-implement`, do NOT spawn another `trellis-implement` or `trellis-check`; if already running as `trellis-check`, do NOT spawn another `trellis-check` or `trellis-implement`. Dispatch is main session only.
+Flow: implement -> `trellis-check` -> `trellis-update-spec` -> commit (Phase 3.4) -> `/trellis:finish-work`.
+Main-session default: implement and check in the main session. Dispatch a sub-agent only for (1) `trellis-check` on a task that has `design.md`, (2) two or more independent subtasks run in parallel, or (3) a request in the user's latest message; Pi, Oh My Pi and Claude Code refuse other dispatches. When no check sub-agent is released or available, review the changes yourself and label the result 「自检」. Set a released sub-agent's reasoning effort by difficulty. Sub-agent self-exemption: if already running as `trellis-implement`, do NOT spawn another `trellis-implement` or `trellis-check`; if already running as `trellis-check`, do NOT spawn another `trellis-check` or `trellis-implement`. Dispatch is main session only.
 Dispatch prompt starts with `Active task: <task path from task.py current>`. Read context: jsonl entries -> `prd.md` -> `design.md if present` -> `implement.md if present`.
 [/workflow-state:in_progress]
 
@@ -289,7 +289,7 @@ When a user request matches one of these intents inside an active task, route fi
 [Claude Code, Cursor, OpenCode, codex-sub-agent, Kiro, Gemini, Qoder, CodeBuddy, Copilot, Droid, Pi, Oh My Pi, ZCode, Snow, Reasonix, Trae, Grok, Kimi Code, DeepSeek Harness]
 
 - Planning or unclear requirements -> `trellis-brainstorm`.
-- `in_progress` implementation/check -> dispatch `trellis-implement` / `trellis-check`.
+- `in_progress` implementation/check -> main session by default; `trellis-implement` / `trellis-check` sub-agents only under the Phase 2.1 release rule.
 - Repeated debugging -> `trellis-break-loop`; spec updates -> `trellis-update-spec`.
 
 [/Claude Code, Cursor, OpenCode, codex-sub-agent, Kiro, Gemini, Qoder, CodeBuddy, Copilot, Droid, Pi, Oh My Pi, ZCode, Snow, Reasonix, Trae, Grok, Kimi Code, DeepSeek Harness]
@@ -369,7 +369,7 @@ Research can happen at any time during requirement exploration. It isn't limited
 
 [Claude Code, Cursor, OpenCode, codex-sub-agent, Kiro, Gemini, Qoder, CodeBuddy, Copilot, Droid, Pi, Oh My Pi, ZCode, Snow, Reasonix, Trae, Grok, Kimi Code, DeepSeek Harness]
 
-Spawn the research sub-agent:
+Spawn the research sub-agent when the Phase 2.1 release rule allows it (two or more independent questions in parallel, or the user asked for one); otherwise research in the main session and write findings into `{TASK_DIR}/research/`:
 
 - **Agent type**: `trellis-research`
 - **Task description**: Research <specific question>
@@ -487,9 +487,13 @@ Goal: turn reviewed planning artifacts into code that passes quality checks.
 
 #### 2.1 Implement `[required · repeatable]`
 
+**Sub-agent release rule**: implement in the main session by default. Dispatch a sub-agent only for (1) `trellis-check` on a task that has `design.md`, (2) two or more independent subtasks run in parallel, or (3) a request in the user's latest message. Pi and Oh My Pi enforce all three at the tool layer; Claude Code enforces (1) and (3), so a parallel batch there needs the user's request; other platforms rely on this rule. Set a released sub-agent's reasoning effort by difficulty: low for lookups and mechanical edits, medium for ordinary implementation, high for design-level checks.
+
+In the main session: load the `trellis-before-dev` skill, read `{TASK_DIR}/prd.md`, then `design.md` if present, then `implement.md` if present, consult `{TASK_DIR}/research/`, implement per the reviewed artifacts, and run project lint and type-check.
+
 [Claude Code, Cursor, OpenCode, codex-sub-agent, CodeBuddy, Droid, Pi, ZCode, Snow, Oh My Pi]
 
-Spawn the implement sub-agent:
+Spawn the implement sub-agent when released:
 
 - **Agent type**: `trellis-implement`
 - **Task description**: Implement the reviewed task artifacts, consulting materials under `{TASK_DIR}/research/`; finish by running project lint and type-check
@@ -504,7 +508,7 @@ The platform hook/plugin auto-handles:
 
 [Gemini, Qoder, Copilot, Reasonix, Trae, Grok, Kimi Code, DeepSeek Harness]
 
-Spawn the implement sub-agent:
+Spawn the implement sub-agent when released:
 
 - **Agent type**: `trellis-implement`
 - **Task description**: Implement the reviewed task artifacts, consulting materials under `{TASK_DIR}/research/`; finish by running project lint and type-check
@@ -519,7 +523,7 @@ The pull-based sub-agent definition auto-handles the context load requirement:
 
 [Kiro]
 
-Spawn the implement sub-agent:
+Spawn the implement sub-agent when released:
 
 - **Agent type**: `trellis-implement`
 - **Task description**: Implement the reviewed task artifacts, consulting materials under `{TASK_DIR}/research/`; finish by running project lint and type-check
@@ -543,9 +547,11 @@ The platform prelude auto-handles the context load requirement:
 
 #### 2.2 Quality check `[required · repeatable]`
 
+**Sub-agent release rule**: check in the main session unless the 2.1 rule releases a `trellis-check` sub-agent. In the main session, load the `trellis-check` skill, verify the changes, and label the result 「自检」 (self-check); do the same when a released check sub-agent is unavailable or refused.
+
 [Claude Code, Cursor, OpenCode, codex-sub-agent, Kiro, Gemini, Qoder, CodeBuddy, Copilot, Droid, Pi, Oh My Pi, ZCode, Snow, Reasonix, Trae, Grok, Kimi Code, DeepSeek Harness]
 
-Spawn the check sub-agent:
+Spawn the check sub-agent when released:
 
 - **Agent type**: `trellis-check`
 - **Task description**: Review all code changes against specs and task artifacts; fix any findings directly; ensure lint and type-check pass

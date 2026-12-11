@@ -28,6 +28,7 @@ warnings.filterwarnings("ignore")
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -1090,6 +1091,95 @@ def _parse_hook_input(input_data: dict) -> tuple[str, str, dict]:
     return "", "", tool_input
 
 
+# =============================================================================
+# Sub-agent release gate (Claude Code)
+#
+# Mirrors the gate in the Pi/omp extensions. A registered Task/Agent tool is a
+# standing invitation, so each Trellis dispatch is decided here: released for
+# a check on a task that has design.md, or when the user's latest message asks
+# for a sub-agent. A parallel batch is not visible from one hook call, so it is
+# not a release condition on hook hosts. Other hosts keep their old behaviour
+# because their deny formats and transcript layouts are not verified.
+# =============================================================================
+
+SUBAGENT_REQUEST_RE = re.compile(
+    r"子代理|子智能体|sub-?agents?|派发|派给|trellis-(?:implement|check|research)",
+    re.IGNORECASE,
+)
+SUBAGENT_REFUSAL_RE = re.compile(
+    r"(?:不要|别|不用|无需|不必|禁止|不许)\s*(?:再)?\s*(?:使用|用|派|开|启动|调用)?\s*(?:任何)?\s*(?:子代理|子智能体|sub-?agents?)"
+    r"|\b(?:do\s+not|don'?t|never|no|without)\b[^.\n]{0,24}\bsub-?agents?\b",
+    re.IGNORECASE,
+)
+SUBAGENT_NOT_RELEASED = (
+    "Trellis did not release a sub-agent for this call. Sub-agents are released only for: "
+    "(1) trellis-check on a task that has design.md, "
+    "(2) an explicit request in the user's latest message.\n\n"
+    "Do this work in the main session instead. For a check, review the changes yourself "
+    "and label the result 「自检」 (self-check)."
+)
+TRANSCRIPT_TAIL_BYTES = 262144
+
+
+def user_requests_subagent(text: str) -> bool:
+    if not text:
+        return False
+    return bool(SUBAGENT_REQUEST_RE.search(text)) and not SUBAGENT_REFUSAL_RE.search(text)
+
+
+def _user_text(entry: Any) -> str | None:
+    """Text of a real user prompt line, or None for tool results and meta lines."""
+    if not isinstance(entry, dict) or entry.get("type") != "user" or entry.get("isMeta"):
+        return None
+    message = entry.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return None
+    texts = [
+        block.get("text", "")
+        for block in content
+        if isinstance(block, dict) and block.get("type") == "text"
+    ]
+    return "\n".join(t for t in texts if isinstance(t, str)) if texts else None
+
+
+def last_user_prompt(transcript_path: str) -> str:
+    """Latest user prompt in a Claude Code transcript; empty when unreadable."""
+    try:
+        with open(transcript_path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - TRANSCRIPT_TAIL_BYTES))
+            tail = fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+    for line in reversed(tail.splitlines()):
+        try:
+            text = _user_text(json.loads(line))
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if text is not None:
+            return text
+    return ""
+
+
+def subagent_block_reason(
+    input_data: dict, subagent_type: str, repo_root: str, task_dir: str | None
+) -> str | None:
+    """Deny reason for an unreleased Claude Code dispatch, else None."""
+    if _detect_platform(input_data) != "claude" or input_data.get("agent_id"):
+        return None
+    if subagent_type == AGENT_CHECK and task_dir:
+        if os.path.isfile(os.path.join(repo_root, task_dir, "design.md")):
+            return None
+    transcript = input_data.get("transcript_path")
+    if isinstance(transcript, str) and user_requests_subagent(last_user_prompt(transcript)):
+        return None
+    return SUBAGENT_NOT_RELEASED
+
+
 def main():
     if os.environ.get("TRELLIS_HOOKS") == "0" or os.environ.get("TRELLIS_DISABLE_HOOKS") == "1":
         sys.exit(0)
@@ -1128,6 +1218,19 @@ def main():
         input_data,
         allow_single_session_fallback=True,
     )
+
+    # Decide release before the task checks below: those exit without a
+    # decision, which would let an unreleased dispatch through.
+    block_reason = subagent_block_reason(input_data, subagent_type, repo_root, task_dir)
+    if block_reason:
+        print(json.dumps({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": block_reason,
+            }
+        }, ensure_ascii=False))
+        sys.exit(0)
 
     # implement/check need task directory
     if subagent_type in AGENTS_REQUIRE_TASK:

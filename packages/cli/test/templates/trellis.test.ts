@@ -286,6 +286,23 @@ describe("trellis template constants", () => {
     expect(block).toContain("main session only");
   });
 
+  it("workflow.md in_progress guidance follows the sub-agent release rule", () => {
+    // Pi, Oh My Pi and Claude Code refuse unreleased dispatches at the tool
+    // layer, so the per-turn breadcrumb must not tell the main session to
+    // dispatch by default.
+    const block = inProgressBreadcrumb();
+    expect(block).not.toContain("dispatch implement/check sub-agents");
+    expect(block).toContain("implement and check in the main session");
+    expect(block).toContain("`trellis-check` on a task that has `design.md`");
+    expect(block).toContain("two or more independent subtasks");
+    expect(block).toContain("user's latest message");
+    expect(block).toContain("「自检」");
+    expect(workflowMdTemplate).not.toContain(
+      "`in_progress` implementation/check -> dispatch `trellis-implement` / `trellis-check`.",
+    );
+    expect(workflowMdTemplate.match(/\*\*Sub-agent release rule\*\*/g)).toHaveLength(2);
+  });
+
   it("[issue-237] workflow.md Phase 2 dispatch steps require prompt recursion guards", () => {
     expect(workflowMdTemplate).toContain("**Dispatch prompt guard**");
     expect(workflowMdTemplate).toContain(

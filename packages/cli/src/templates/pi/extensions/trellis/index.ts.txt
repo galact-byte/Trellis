@@ -172,6 +172,8 @@ interface NativeCardHandle {
 const MAX_NATIVE_CARDS = 20;
 const nativeCards = new Map<string, NativeCardHandle>();
 let activeSubagentToolCallId: string | null = null;
+// Latest user prompt per context key, read by the sub-agent release gate.
+const lastUserPrompt = new Map<string, string>();
 function rememberNativeCard(id: string, card: NativeCardHandle) {
   nativeCards.set(id, card);
   const active = activeSubagentToolCallId
@@ -1350,6 +1352,48 @@ function isTrellisAgent(root: string, agent: string): boolean {
   return existsSync(join(root, ".pi", "agents", `${agent}.md`));
 }
 
+// Sub-agent release gate. A registered tool is a standing invitation, so the
+// decision is made here rather than in prompt text: a sub-agent runs only for
+// a check on a task that has design.md, two or more independent parallel
+// prompts, or an explicit request in the user's latest message.
+const SUBAGENT_REQUEST_RE =
+  /子代理|子智能体|sub-?agents?|trellis_subagent|派发|派给|trellis-(?:implement|check|research)/i;
+const SUBAGENT_REFUSAL_RE =
+  /(?:不要|别|不用|无需|不必|禁止|不许)\s*(?:再)?\s*(?:使用|用|派|开|启动|调用)?\s*(?:任何)?\s*(?:子代理|子智能体|sub-?agents?)|\b(?:do\s+not|don'?t|never|no|without)\b[^.\n]{0,24}\bsub-?agents?\b/i;
+const SUBAGENT_NOT_RELEASED =
+  "Trellis did not release a sub-agent for this call. Sub-agents are released only for: " +
+  "(1) trellis-check on a task that has design.md, " +
+  '(2) mode "parallel" with two or more independent prompts, ' +
+  "(3) an explicit request in the user's latest message.\n\n" +
+  "Do this work in the main session instead. For a check, review the changes yourself " +
+  "and label the result 「自检」 (self-check).";
+
+function userRequestsSubagent(text?: string): boolean {
+  if (!text) return false;
+  return SUBAGENT_REQUEST_RE.test(text) && !SUBAGENT_REFUSAL_RE.test(text);
+}
+
+function subagentRelease(
+  root: string,
+  key: string | null,
+  input: { agent?: string; mode?: string; prompts?: string[] },
+  lastPrompt?: string,
+): { released: boolean; reason: "parallel" | "design-check" | "user-request" | null } {
+  const prompts = (input.prompts ?? []).filter(
+    (p) => typeof p === "string" && p.trim(),
+  );
+  if (input.mode === "parallel" && prompts.length >= 2)
+    return { released: true, reason: "parallel" };
+  if (normalizeAgent(input.agent) === "trellis-check") {
+    const dir = readTaskDir(root, key);
+    if (dir && existsSync(join(dir, "design.md")))
+      return { released: true, reason: "design-check" };
+  }
+  if (userRequestsSubagent(lastPrompt))
+    return { released: true, reason: "user-request" };
+  return { released: false, reason: null };
+}
+
 function buildPrompt(
   root: string,
   input: SubagentInput,
@@ -1945,11 +1989,14 @@ export default function trellisExtension(pi: {
   if (readDispatchMode(root) !== "inline") pi.registerTool?.({
     name: "trellis_subagent",
     label: "Trellis Subagent",
-    description: "Run a Trellis project sub-agent with active task context.",
+    description:
+      "Run a Trellis project sub-agent with active task context. Released only for trellis-check on a task with design.md, parallel mode with two or more independent prompts, or an explicit user request; otherwise do the work in the main session.",
     promptSnippet:
       'Sub-agent dispatch protocol (Trellis): your dispatch prompt MUST start with one line "Active task: <task path from `task.py current`>" before any other instructions.',
     promptGuidelines: [
       'Use subagent for task delegation. Your dispatch prompt MUST start with "Active task: <task path from `task.py current`>".',
+      "Only dispatch for a trellis-check on a task that has design.md, for two or more independent subtasks in parallel mode, or when the user's latest message asks for a sub-agent; otherwise work in the main session and label your own check 「自检」.",
+      "Set `thinking` by difficulty: low for lookups or mechanical edits, medium for ordinary implementation, high for design-level checks.",
     ],
     parameters: {
       type: "object",
@@ -2038,6 +2085,17 @@ export default function trellisExtension(pi: {
         prompts: prompts?.length ? prompts : undefined,
       };
       const key = getKey(cleanInput, ctx);
+      const release = subagentRelease(
+        root,
+        key,
+        cleanInput,
+        lastUserPrompt.get(key ?? "default"),
+      );
+      if (!release.released)
+        return {
+          content: [{ type: "text", text: SUBAGENT_NOT_RELEASED }],
+          details: { agent: agentName, error: "subagent not released" },
+        };
       const inheritedThinking = pi.getThinkingLevel?.();
       const inheritedModel = contextModelRef(ctx);
       const result = await runSubagent(
@@ -2111,6 +2169,7 @@ export default function trellisExtension(pi: {
   });
   pi.on?.("session_shutdown", () => {
     nativeCards.clear();
+    lastUserPrompt.clear();
     activeSubagentToolCallId = null;
   });
   pi.on?.("tool_call", (event, ctx) => {
@@ -2142,6 +2201,9 @@ export default function trellisExtension(pi: {
   });
   pi.on?.("before_agent_start", (event, ctx) => {
     const k = getKey(event, ctx);
+    const userPrompt = (event as { prompt?: unknown }).prompt;
+    if (typeof userPrompt === "string")
+      lastUserPrompt.set(k ?? "default", userPrompt);
     const key = cacheKey(k, ctx);
     const cur = (event as { systemPrompt?: string }).systemPrompt ?? "";
     const root = resolveRoot(ctx);

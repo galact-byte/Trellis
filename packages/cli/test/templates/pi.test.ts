@@ -35,7 +35,12 @@ interface ContextInjectionLimits {
 interface RegisteredPiTool {
   execute: (
     id: string,
-    input: { agent?: string; prompt?: string },
+    input: {
+      agent?: string;
+      prompt?: string;
+      mode?: "single" | "parallel" | "chain";
+      prompts?: string[];
+    },
     signal?: AbortSignal,
     onUpdate?: (result: unknown) => void,
     ctx?: {
@@ -43,7 +48,10 @@ interface RegisteredPiTool {
       model?: { provider?: string; id?: string };
       sessionManager?: { getSessionId?: () => string };
     },
-  ) => Promise<{ content: { type: "text"; text: string }[] }>;
+  ) => Promise<{
+    content: { type: "text"; text: string }[];
+    details?: { error?: string };
+  }>;
 }
 
 interface PiExtensionInternals {
@@ -94,6 +102,13 @@ interface PiExtensionInternals {
     key?: string | null,
     parentSessionId?: string | null,
   ) => NodeJS.ProcessEnv;
+  subagentRelease: (
+    root: string,
+    key: string | null,
+    input: { agent?: string; mode?: string; prompts?: string[] },
+    lastPrompt?: string,
+  ) => { released: boolean; reason: string | null };
+  userRequestsSubagent: (text?: string) => boolean;
 }
 
 type MaxThinkingInternals = Pick<
@@ -157,6 +172,8 @@ export {
   currentSessionId,
   parentSessionIdForChild,
   buildChildEnv,
+  subagentRelease,
+  userRequestsSubagent,
 };
 `;
   return evaluateExtension<PiExtensionInternals>(source, cwd, env);
@@ -1039,15 +1056,26 @@ fallbackModels:
         TRELLIS_PI_CLI_JS: fakeCli,
       });
       let registeredTool: RegisteredPiTool | undefined;
+      const handlers = new Map<
+        string,
+        (event: unknown, ctx?: unknown) => unknown
+      >();
       trellisExtension({
         registerTool(tool) {
           registeredTool = tool as RegisteredPiTool;
         },
         getThinkingLevel: () => "xhigh",
+        on(event, handler) {
+          handlers.set(event, handler);
+        },
       });
       expect(registeredTool).toBeDefined();
       if (!registeredTool)
         throw new Error("trellis_subagent was not registered");
+      handlers.get("before_agent_start")?.(
+        { prompt: "Use a sub-agent to implement the task", systemPrompt: "" },
+        { cwd: sessionRoot },
+      );
 
       const result = await registeredTool.execute(
         "model-inheritance-test",
@@ -1214,15 +1242,29 @@ fallbackModels:
         PI_SESSION_ID: "stale-parent-id",
       });
       let registeredTool: RegisteredPiTool | undefined;
+      const handlers = new Map<
+        string,
+        (event: unknown, ctx?: unknown) => unknown
+      >();
       trellisExtension({
         registerTool(tool) {
           registeredTool = tool as RegisteredPiTool;
         },
         getThinkingLevel: () => "low",
+        on(event, handler) {
+          handlers.set(event, handler);
+        },
       });
       expect(registeredTool).toBeDefined();
       if (!registeredTool)
         throw new Error("trellis_subagent was not registered");
+      handlers.get("before_agent_start")?.(
+        { prompt: "用子代理实现这个任务", systemPrompt: "" },
+        {
+          cwd: sessionRoot,
+          sessionManager: { getSessionId: () => "live-forked-id" },
+        },
+      );
 
       const result = await registeredTool.execute(
         "permission-forward-test",
@@ -1250,6 +1292,161 @@ fallbackModels:
     }
   });
 });
+
+  describe("sub-agent release gate", () => {
+    function rootWithActiveTask(
+      sessionKey: string,
+      files: Record<string, string>,
+    ): string {
+      const root = createMinimalTrellisRoot();
+      const taskDir = join(root, ".trellis", "tasks", "12-11-gate");
+      mkdirSync(taskDir, { recursive: true });
+      for (const [name, content] of Object.entries(files))
+        writeFileSync(join(taskDir, name), content);
+      const sessions = join(root, ".trellis", ".runtime", "sessions");
+      mkdirSync(sessions, { recursive: true });
+      writeFileSync(
+        join(sessions, `${sessionKey}.json`),
+        JSON.stringify({ current_task: ".trellis/tasks/12-11-gate" }),
+      );
+      return root;
+    }
+
+    it("releases a check only when the active task has design.md", () => {
+      const withDesign = rootWithActiveTask("pi_gate", {
+        "prd.md": "# PRD\n",
+        "design.md": "# Design\n",
+      });
+      const withoutDesign = rootWithActiveTask("pi_gate", {
+        "prd.md": "# PRD\n",
+      });
+      try {
+        const { subagentRelease } = loadExtensionInternals(withDesign);
+        expect(subagentRelease(withDesign, "pi_gate", { agent: "check" })).toEqual(
+          { released: true, reason: "design-check" },
+        );
+        expect(
+          subagentRelease(withoutDesign, "pi_gate", { agent: "trellis-check" })
+            .released,
+        ).toBe(false);
+        expect(
+          subagentRelease(withDesign, "pi_gate", { agent: "trellis-implement" })
+            .released,
+        ).toBe(false);
+        expect(
+          subagentRelease(withDesign, null, { agent: "trellis-check" }).released,
+        ).toBe(false);
+      } finally {
+        rmSync(withDesign, { recursive: true, force: true });
+        rmSync(withoutDesign, { recursive: true, force: true });
+      }
+    });
+
+    it("releases parallel dispatch only for two or more independent prompts", () => {
+      const root = createMinimalTrellisRoot();
+      try {
+        const { subagentRelease } = loadExtensionInternals(root);
+        expect(
+          subagentRelease(root, null, {
+            agent: "trellis-implement",
+            mode: "parallel",
+            prompts: ["module A", "module B"],
+          }),
+        ).toEqual({ released: true, reason: "parallel" });
+        expect(
+          subagentRelease(root, null, {
+            agent: "trellis-implement",
+            mode: "parallel",
+            prompts: ["module A"],
+          }).released,
+        ).toBe(false);
+        expect(
+          subagentRelease(root, null, {
+            agent: "trellis-implement",
+            mode: "chain",
+            prompts: ["step 1", "step 2"],
+          }).released,
+        ).toBe(false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("releases when the latest user message explicitly asks for a sub-agent", () => {
+      const root = createMinimalTrellisRoot();
+      try {
+        const { subagentRelease, userRequestsSubagent } =
+          loadExtensionInternals(root);
+        expect(userRequestsSubagent("请用子代理实现这个任务")).toBe(true);
+        expect(userRequestsSubagent("Use a sub-agent to run the check")).toBe(
+          true,
+        );
+        expect(userRequestsSubagent("把 check 派给 trellis-check")).toBe(true);
+        expect(userRequestsSubagent("不要用子代理，直接改")).toBe(false);
+        expect(userRequestsSubagent("Do not use a subagent here")).toBe(false);
+        expect(userRequestsSubagent("修一下登录页的报错")).toBe(false);
+        expect(userRequestsSubagent(undefined)).toBe(false);
+        expect(
+          subagentRelease(
+            root,
+            null,
+            { agent: "trellis-implement" },
+            "请派子代理去实现",
+          ),
+        ).toEqual({ released: true, reason: "user-request" });
+        expect(
+          subagentRelease(root, null, { agent: "trellis-implement" }, "继续")
+            .released,
+        ).toBe(false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("refuses an unreleased dispatch without spawning and asks for a labelled self-check", async () => {
+      const root = createMinimalTrellisRoot();
+      const agentDir = join(root, ".pi", "agents");
+      const fakeCli = join(root, "fake-pi.cjs");
+      const spawned = join(root, "spawned.txt");
+      mkdirSync(agentDir, { recursive: true });
+      writeFileSync(
+        join(agentDir, "trellis-implement.md"),
+        "---\nname: trellis-implement\n---\nImplement the task.\n",
+      );
+      writeFileSync(
+        fakeCli,
+        `require("node:fs").writeFileSync(${JSON.stringify(spawned)}, "1");\n`,
+      );
+      try {
+        const { trellisExtension } = loadExtensionInternals(root, {
+          TRELLIS_PI_CLI_JS: fakeCli,
+        });
+        let registeredTool: RegisteredPiTool | undefined;
+        trellisExtension({
+          registerTool(tool) {
+            registeredTool = tool as RegisteredPiTool;
+          },
+        });
+        if (!registeredTool)
+          throw new Error("trellis_subagent was not registered");
+
+        const result = await registeredTool.execute(
+          "gate-refusal-test",
+          { agent: "trellis-implement", prompt: "Implement the task" },
+          undefined,
+          undefined,
+          { cwd: root },
+        );
+
+        expect(existsSync(spawned)).toBe(false);
+        expect(result.details?.error).toBe("subagent not released");
+        expect(result.content[0]?.text).toContain("main session");
+        expect(result.content[0]?.text).toContain("自检");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  });
 
   it("shellQuote single-quotes values and escapes embedded single quotes", () => {
     const { shellQuote } = loadExtensionInternals();
