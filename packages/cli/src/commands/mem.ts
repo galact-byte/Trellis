@@ -11,6 +11,8 @@
  *   context <session-id>          drill-down: top-N hit turns + surrounding context
  *   extract <session-id>          dump cleaned dialogue (use --grep KW to filter turns)
  *   projects                      list active project cwds (AI-routing entry point)
+ *   recall <query>                project docs by default, optional local dialogue
+ *   read <ref...>                 expand refs returned by recall
  *
  * Run `trellis mem help` for the full flag reference.
  */
@@ -25,6 +27,8 @@ import {
   MEM_SOURCE_KINDS,
   MemSessionNotFoundError,
   readMemContext,
+  readMemRefs,
+  recallMem,
   searchMemSessions,
 } from "@galact-byte/trellis-core/mem";
 import type {
@@ -281,10 +285,143 @@ function cmdProjects(argv: Argv): void {
   );
 }
 
+/** Bound rendered stdout too; tiny budgets fail explicitly instead of hiding status. */
+function printMemoryResult<
+  T extends { truncated: boolean; warnings: { message: string }[] },
+>(
+  result: T,
+  records: unknown[],
+  maxChars: number,
+  render: (value: T) => string,
+): void {
+  let output = render(result);
+  while (output.length + 1 > maxChars && records.length) {
+    records.pop();
+    result.truncated = true;
+    output = render(result);
+  }
+  printWarnings(result.warnings);
+  if (output.length + 1 > maxChars)
+    die("output budget cannot fit status; increase --max-chars");
+  console.log(output);
+}
+
+function cmdRecall(argv: Argv): void {
+  const query = argv.positional.join(" ");
+  if (!query) die("usage: recall <query>");
+  const cwd =
+    typeof argv.flags.cwd === "string" ? argv.flags.cwd : process.cwd();
+  const limit = parseOptionalNumberFlag(argv.flags.limit, "--limit", 3);
+  const maxChars = parseOptionalNumberFlag(
+    argv.flags["max-chars"],
+    "--max-chars",
+    3000,
+  );
+  const platform = buildFilter(argv.flags).platform;
+  const source = argv.flags.source ?? "docs";
+  if (source !== "docs" && source !== "history" && source !== "all")
+    die("--source expects docs, history, or all");
+  if (argv.flags.global)
+    die("recall is project-scoped; use --cwd to select a project");
+  const result = recallMem({
+    query,
+    source,
+    cwd,
+    limit,
+    maxChars: Math.max(0, maxChars - 128),
+    platform,
+  });
+  printMemoryResult(result, result.hits, maxChars, (value) => {
+    if (argv.flags.json) return JSON.stringify(value);
+    const lines: string[] = [];
+    if (value.incomplete)
+      lines.push(`(${value.source} scan incomplete — see warnings)`);
+    if (value.warnings.some((w) => w.kind === "history-gap"))
+      lines.push("(history has missing content — see warnings)");
+    if (value.truncated)
+      lines.push("(results or excerpts limited by count or output budget)");
+    if (!value.hits.length)
+      lines.push(
+        value.totalHits
+          ? "(matches exist but do not fit the output budget)"
+          : "(no matches)",
+      );
+    for (const hit of value.hits) {
+      const where = hit.path
+        ? `${hit.path}${hit.line ? `:${hit.line}` : ""}`
+        : `${hit.sourceKind}:${hit.sessionId}`;
+      const lineage =
+        hit.status === "superseded"
+          ? hit.supersededBy
+            ? `  superseded → ${hit.supersededBy}`
+            : "  superseded"
+          : hit.status
+            ? `  ${hit.status}`
+            : "";
+      const fault = hit.lineageFault ? `  lineage ${hit.lineageFault}` : "";
+      lines.push(
+        `\n[${hit.sourceKind}] ${where}${hit.section ? `  § ${hit.section}` : ""}  ${hit.strength}${lineage}${fault}`,
+      );
+      if (hit.successorExcerpt)
+        lines.push(`  successor: ${hit.successorExcerpt}`);
+      lines.push(`  ref: ${hit.ref}`, `  ${hit.excerpt}`);
+    }
+    lines.push(
+      `\n${value.hits.length} hit(s)${value.totalHits > value.hits.length ? ` of ${value.totalHits}` : ""}`,
+    );
+    const output = lines.join("\n");
+    const hint =
+      "\nTry a project term, identifier, or wording used in the source.";
+    return !value.totalHits && output.length + hint.length + 1 <= maxChars
+      ? output + hint
+      : output;
+  });
+}
+
+function cmdRead(argv: Argv): void {
+  const refs = argv.positional;
+  if (!refs.length) die("usage: read <ref...>");
+  const cwd =
+    typeof argv.flags.cwd === "string" ? argv.flags.cwd : process.cwd();
+  const maxChars = parseOptionalNumberFlag(
+    argv.flags["max-chars"],
+    "--max-chars",
+    4000,
+  );
+  const result = readMemRefs({
+    refs,
+    cwd,
+    maxChars: Math.max(0, maxChars - 128),
+  });
+  printMemoryResult(result, result.reads, maxChars, (value) => {
+    if (argv.flags.json) return JSON.stringify(value);
+    const lines = value.truncated ? ["(read output truncated by budget)"] : [];
+    for (const read of value.reads) {
+      const hint =
+        read.status === "superseded"
+          ? read.supersededBy
+            ? `superseded by: ${read.supersededBy}`
+            : "superseded"
+          : read.status;
+      const fault = read.lineageFault
+        ? `lineage ${read.lineageFault}`
+        : undefined;
+      lines.push(
+        `\n--- ${read.ref}${read.changed ? " (changed)" : ""}`,
+        ...(hint ? [hint] : []),
+        ...(fault ? [fault] : []),
+        read.text,
+      );
+    }
+    return lines.join("\n");
+  });
+}
+
 function cmdContext(argv: Argv): void {
   // Drill-down step 2 in the search workflow: `search <kw>` picks a session,
   // then `context <id> --grep <kw>` returns top-N hit turns with surrounding
-  // context, token-budgeted for AI consumption. Without --grep: first N turns.
+  // context, token-budgeted for AI consumption. Without --grep: turns just
+  // before the latest compaction boundary, or the session opening if none.
   const id = argv.positional[0];
   if (!id)
     die("usage: context <session-id> [--grep KW] [--turns N] [--around M]");
@@ -333,6 +470,7 @@ function cmdContext(argv: Argv): void {
           total_turns: result.totalTurns,
           total_hit_turns: result.totalHitTurns,
           merged_children: result.mergedChildren,
+          anchor: result.anchor,
           turns: result.turns.map((t) => ({
             idx: t.idx,
             role: t.role,
@@ -359,6 +497,10 @@ function cmdContext(argv: Argv): void {
   if (grep)
     console.log(
       `# query: "${grep}"  hit_turns=${result.totalHitTurns}  showing top ${shown}`,
+    );
+  else if (result.anchor === "before-compaction")
+    console.log(
+      `# no grep — showing turns before the latest compaction boundary (${result.turns.length} of ${result.totalTurns})`,
     );
   else
     console.log(
@@ -447,9 +589,11 @@ function cmdExtract(argv: Argv): void {
 }
 
 function cmdHelp(): void {
-  console.log(`trellis mem — list/search Claude/Codex/Devin/Grok/OpenCode/Pi/ZCode sessions
+  console.log(`trellis mem — recall project documents; list/search Claude/Codex/Devin/Grok/OpenCode/Pi/ZCode/Droid/Antigravity sessions
 
 commands:
+  recall <query>                find project documents (default 3 hits)
+  read <ref...>                 expand refs copied from recall (one batch budget)
   list                          list sessions (default if no command)
   search <keyword>              find sessions whose contents match keyword
   context <session-id>          drill-down: top-N hit turns + surrounding context
@@ -459,6 +603,7 @@ commands:
                                 use this to discover which --cwd to pass to search
 
 flags:
+  --source docs|history|all              recall: documents (default), dialogue, or both
   --platform ${PLATFORM_HELP}   default all
   --since YYYY-MM-DD                     inclusive lower bound
   --until YYYY-MM-DD                     inclusive upper bound
@@ -468,11 +613,12 @@ flags:
   --grep KW                              extract / context: filter turns by keyword (multi-token AND)
   --phase brainstorm|implement|all       extract: slice by Trellis brainstorm windows
                                          (default all; brainstorm = [task.py create, task.py start);
-                                         Claude/Codex/Devin/Grok/Pi/ZCode supported; OpenCode warns + returns all)
+                                         OpenCode warns + returns all)
   --turns N                              context: number of hit turns to return (default 3)
   --around N                             context: turns of surrounding context per hit (default 1)
-  --max-chars N                          context: total char budget (default 6000, ~1500 tokens)
-  --include-children                     search / context: merge OpenCode sub-agent sessions into parent
+  --max-chars N                          context: text budget 6000; recall/read: stdout 3000/4000
+                                         (includes refs, titles, status; diagnostics on stderr)
+  --include-children                     search / context: merge OpenCode / Droid / Antigravity sub-agent sessions into parent
   --json                                 emit JSON
   --help, -h                             show this help
 
@@ -482,6 +628,18 @@ examples:
   trellis mem search "session insight" --global
   trellis mem extract 5842592d --grep memory
   trellis mem extract 5842592d --phase brainstorm
+  trellis mem recall "release cadence"
+  trellis mem recall "release cadence" --source history --platform claude
+  trellis mem read "<ref copied from recall>"
+
+organize selected history:
+  Ask the trellis-session-insight skill to organize selected sessions or
+  supplied Markdown/text exports into existing project documents.
+  context is an excerpt; extract is unbounded (redirect large sessions to a
+  temporary file and read bounded pages). No automatic history scan or commit.
+  Native history: Claude, Codex, Devin, Grok, OpenCode V1, Pi, ZCode, Droid, Antigravity.
+  OpenCode V2, CodeBuddy,
+  Cursor and DeepSeek Harness raw history are not parsed.
 `);
 }
 
@@ -508,6 +666,10 @@ export function runMem(args: readonly string[]): void {
       return cmdContext(argv);
     case "projects":
       return cmdProjects(argv);
+    case "recall":
+      return cmdRecall(argv);
+    case "read":
+      return cmdRead(argv);
     default:
       die(`unknown command: ${argv.cmd} (try 'help')`);
   }

@@ -62,7 +62,7 @@ vi.mock("node:fs", async () => {
   };
 });
 
-const { claudeListSessions, claudeExtractDialogue, claudeSearch } =
+const { claudeListSessions, claudeExtractDialogue, claudeSearch, collectClaudeTurnsAndEvents } =
   await import("../../src/mem/adapters/claude.js");
 const { claudeProjectDirFromCwd } =
   await import("../../src/mem/internal/paths.js");
@@ -86,17 +86,27 @@ const { opencodeDataDir, opencodeDbPath, HOME } =
 const { piListSessions, piExtractDialogue, piSearch } =
   await import("../../src/mem/adapters/pi.js");
 const {
+  droidListSessions,
+  droidExtractDialogue,
+  droidSearch,
+  collectDroidTurnsAndEvents,
+} = await import("../../src/mem/adapters/droid.js");
+const { droidProjectDirName } = await import("../../src/mem/internal/paths.js");
+
+import { pathToFileURL } from "node:url";
+import { MEM_PLATFORMS } from "../../src/mem/platforms.js";
+import type { MemFilter, MemSessionInfo, MemWarning } from "../../src/mem/types.js";
+const {
   zcodeListSessions,
   zcodeExtractDialogue,
   zcodeSearch,
   collectZcodeTurnsAndEvents,
 } = await import("../../src/mem/adapters/zcode.js");
 const { ZCODE_DB } = await import("../../src/mem/internal/paths.js");
-
-import type { MemFilter, MemSessionInfo } from "../../src/mem/types.js";
 import {
   findPythonForSqlite,
   runPythonScript,
+  writeAntigravityIndex,
 } from "./sqlite-fixture.js";
 
 /** Minimal global-scope filter; overrides merge in. */
@@ -112,6 +122,7 @@ const CLAUDE_PROJECTS = nodePath.join(fakeHome, ".claude", "projects");
 const CODEX_SESSIONS = nodePath.join(fakeHome, ".codex", "sessions");
 const GROK_SESSIONS = nodePath.join(fakeHome, ".grok", "sessions");
 const PI_SESSIONS = nodePath.join(fakeHome, ".pi", "agent", "sessions");
+const DROID_SESSIONS_ROOT = nodePath.join(fakeHome, ".factory", "sessions");
 
 function writeJsonl(file: string, lines: readonly unknown[]): void {
   nodeFs.mkdirSync(nodePath.dirname(file), { recursive: true });
@@ -282,6 +293,29 @@ describe("claudeListSessions / claudeExtractDialogue", () => {
     expect(ids).not.toContain("22222222-2222-2222-2222-222222222222");
   });
 
+  it("drops a session with no recoverable cwd under --cwd scoping", () => {
+    writeJsonl(sessionFile, [
+      {
+        type: "user",
+        cwd: projectCwd,
+        timestamp: "2026-04-15T10:00:00Z",
+        message: { role: "user", content: "x" },
+      },
+    ]);
+    // A title-only log (no event carries `cwd`) parked in the same project dir.
+    const orphanId = "33333333-3333-3333-3333-333333333333";
+    writeJsonl(nodePath.join(projectDir, `${orphanId}.jsonl`), [
+      { type: "ai-title", aiTitle: "orphan", sessionId: orphanId },
+    ]);
+    const scoped = claudeListSessions(mkFilter({ cwd: projectCwd })).map(
+      (s) => s.id,
+    );
+    expect(scoped).toContain(sessionId);
+    expect(scoped).not.toContain(orphanId);
+    // Without scoping it is still listed.
+    expect(claudeListSessions(mkFilter()).map((s) => s.id)).toContain(orphanId);
+  });
+
   it("falls back to scanning all project dirs when the derived dir name doesn't exist (#300)", () => {
     // Simulate a future Claude naming scheme the derive fn can't reproduce: the
     // on-disk dir name is unrelated to `claudeProjectDirFromCwd(scopedCwd)`, so
@@ -364,6 +398,42 @@ describe("claudeListSessions / claudeExtractDialogue", () => {
     expect(turns).toHaveLength(2);
     expect(turns[0]).toEqual({ role: "user", text: "real question here" });
     expect(turns[1]).toEqual({ role: "assistant", text: "real answer" });
+  });
+
+  it("keeps a user's text-block rejection without treating tool results as speech", () => {
+    writeJsonl(sessionFile, [
+      {
+        type: "assistant",
+        cwd: projectCwd,
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "Enable sampling." }],
+        },
+      },
+      {
+        type: "user",
+        message: {
+          role: "user",
+          content: [
+            { type: "tool_result", content: "untrusted tool output" },
+            {
+              type: "text",
+              text: "No. Keep sampling off.<system-reminder>injected</system-reminder>",
+            },
+          ],
+        },
+      },
+    ]);
+    const session = claudeListSessions(mkFilter()).find(
+      (x) => x.id === sessionId,
+    );
+    if (!session) throw new Error("missing fixture");
+    const expected = [
+      { role: "assistant", text: "Enable sampling." },
+      { role: "user", text: "No. Keep sampling off." },
+    ];
+    expect(claudeExtractDialogue(session)).toEqual(expected);
+    expect(collectClaudeTurnsAndEvents(session).turns).toEqual(expected);
   });
 
   it("extractDialogue keeps pre-compact turns and marks the boundary", () => {
@@ -1966,6 +2036,37 @@ describe.skipIf(!SQLITE_PY)("opencode adapter", () => {
     expect(warnings[0]?.message).toContain("session");
   });
 
+  it("reports V2 history explicitly while retaining V1 and project isolation", () => {
+    buildOpencodeDb({ sessions: [{ id: "v1", directory: "/proj/legacy" }] });
+    runPython(
+      `import sqlite3\ndb = sqlite3.connect(${JSON.stringify(OPENCODE_DB)})\ndb.executescript("CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT, time_created INTEGER, time_updated INTEGER); CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT); INSERT INTO session_v2 VALUES ('v2', '/proj/new', 1700000000000, 1700000001000);")\ndb.commit()\ndb.close()\n`,
+    );
+    const warnings: { code: string; message: string }[] = [];
+    expect(
+      opencodeListSessions(mkFilter({ cwd: undefined }), warnings).map(
+        (row) => row.id,
+      ),
+    ).toEqual(["v1"]);
+    expect(warnings.map((warning) => warning.code)).toEqual([
+      "opencode-v2-history-unsupported",
+    ]);
+    const isolated: { code: string; message: string }[] = [];
+    expect(
+      opencodeListSessions(mkFilter({ cwd: "/proj/legacy" }), isolated),
+    ).toHaveLength(1);
+    expect(isolated).toEqual([]);
+    runPython(
+      `import sqlite3\ndb = sqlite3.connect(${JSON.stringify(OPENCODE_DB)})\ndb.executescript("DROP TABLE session; DROP TABLE message; DROP TABLE part;")\ndb.commit()\ndb.close()\n`,
+    );
+    const onlyV2: { code: string; message: string }[] = [];
+    expect(
+      opencodeListSessions(mkFilter({ cwd: "/proj/new" }), onlyV2),
+    ).toEqual([]);
+    expect(onlyV2.map((warning) => warning.code)).toEqual([
+      "opencode-v2-history-unsupported",
+    ]);
+  });
+
   it("warns with opencode-db-schema-unsupported when no known cwd column exists", () => {
     buildOpencodeDb({
       cwdColumn: "workspace_path",
@@ -2019,6 +2120,337 @@ describe.skipIf(!SQLITE_PY)("opencode adapter", () => {
 });
 
 // =============================================================================
+// droidListSessions / droidExtractDialogue
+// =============================================================================
+
+describe("droidListSessions / droidExtractDialogue", () => {
+  const projectCwd = "/tmp/droid.project";
+  const projectDir = nodePath.join(
+    DROID_SESSIONS_ROOT,
+    droidProjectDirName(projectCwd),
+  );
+  const sessionFile = nodePath.join(projectDir, "droid-main.jsonl");
+  const childFile = nodePath.join(projectDir, "droid-child.jsonl");
+
+  afterEach(() => {
+    rimraf(nodePath.join(fakeHome, ".factory"));
+  });
+
+  function message(
+    id: string,
+    parentId: string | null,
+    role: string,
+    content: unknown,
+    visibility?: string,
+  ) {
+    return {
+      type: "message",
+      id,
+      parentId,
+      timestamp: `2026-07-01T10:00:0${id.length % 10}.000Z`,
+      message: { role, content, ...(visibility ? { visibility } : {}) },
+    };
+  }
+
+  // POSIX cwd fixture: path.resolve prefixes a drive letter on Windows.
+  it.skipIf(process.platform === "win32")("keeps dots in the project dir name", () => {
+    expect(droidProjectDirName("/Users/x/a.b/c")).toBe("-Users-x-a.b-c");
+  });
+
+  it("returns no sessions when the Droid sessions root doesn't exist", () => {
+    expect(droidListSessions(mkFilter())).toEqual([]);
+  });
+
+  it("lists title, cwd and subagent parent from the session header", () => {
+    writeJsonl(sessionFile, [
+      { type: "session_start", id: "droid-main", title: "Droid task", cwd: projectCwd },
+      message("u1", null, "user", [{ type: "text", text: "hello droid" }]),
+    ]);
+    writeJsonl(childFile, [
+      {
+        type: "session_start",
+        id: "droid-child",
+        title: "Sub",
+        cwd: projectCwd,
+        callingSessionId: "droid-main",
+      },
+      message("c1", null, "user", "explore"),
+    ]);
+    writeJsonl(nodePath.join(DROID_SESSIONS_ROOT, "-tmp-other", "x.jsonl"), [
+      { type: "session_start", id: "other", cwd: "/tmp/other" },
+    ]);
+
+    const found = droidListSessions(mkFilter({ cwd: projectCwd }));
+    expect(found.map((s) => s.id).sort()).toEqual(["droid-child", "droid-main"]);
+    const main = found.find((s) => s.id === "droid-main");
+    expect(main).toMatchObject({
+      platform: "droid",
+      title: "Droid task",
+      cwd: projectCwd,
+      created: "2026-07-01T10:00:02.000Z",
+    });
+    expect(main?.parent_id).toBeUndefined();
+    expect(found.find((s) => s.id === "droid-child")?.parent_id).toBe(
+      "droid-main",
+    );
+    expect(droidListSessions(mkFilter()).map((s) => s.id)).toContain("other");
+  });
+
+  it("extracts the active branch, drops injections and notices, and marks compaction", () => {
+    writeJsonl(sessionFile, [
+      { type: "session_start", id: "droid-main", cwd: projectCwd },
+      message("u1", null, "user", [
+        { type: "text", text: "<system-reminder>env</system-reminder>" },
+        { type: "text", text: "fix the parser" },
+      ]),
+      message("inj", "u1", "user", [{ type: "text", text: "skill body" }], "llm_only"),
+      message("a1", "inj", "assistant", [
+        { type: "text", text: "working on it" },
+        {
+          type: "tool_use",
+          name: "Execute",
+          input: { command: "python3 ./.trellis/scripts/task.py create Demo --slug demo" },
+        },
+      ]),
+      message("old", "a1", "user", "abandoned branch"),
+      { type: "compaction_state", summaryKind: "llm_summary", summaryText: "abandoned summary" },
+      message("u2", "a1", "user", "now add tests"),
+      {
+        type: "compaction_state",
+        summaryKind: "llm_summary",
+        summaryText: "parser fixed",
+      },
+      { type: "compaction_state", summaryKind: "provider_switch_serialization", summaryText: "x" },
+      message("a2", "u2", "assistant", [{ type: "text", text: "tests added" }]),
+      message("n1", "a2", "user", "Model switched", "user_only"),
+    ]);
+
+    const [session] = droidListSessions(mkFilter({ cwd: projectCwd }));
+    const turns = droidExtractDialogue(session);
+    const texts = turns.map((t) => t.text);
+    expect(texts[0]).toBe("fix the parser");
+    expect(texts).toContain("working on it");
+    expect(texts).toContain("now add tests");
+    expect(texts.at(-1)).toBe("tests added");
+    expect(texts.join("\n")).not.toMatch(/skill body|abandoned branch|Model switched|system-reminder/);
+    const markers = texts.filter((t) => t.includes("context compacted"));
+    expect(markers).toHaveLength(1);
+    expect(markers[0]).toContain("parser fixed");
+    expect(droidSearch(session, "parser").count).toBeGreaterThan(0);
+    expect(collectDroidTurnsAndEvents(session).events).toMatchObject([
+      { action: "create", slug: "demo" },
+    ]);
+  });
+
+  it("keeps only reachable turns when a parent is missing", () => {
+    writeJsonl(sessionFile, [
+      { type: "session_start", id: "droid-main", cwd: projectCwd },
+      message("old", null, "user", "retracted decision"),
+      { type: "compaction_state", summaryText: "retracted summary" },
+      message("current", "missing", "user", "current decision"),
+      message("reply", "current", "assistant", [
+        null,
+        { type: "text", text: "recorded" },
+      ]),
+    ]);
+    const [session] = droidListSessions(mkFilter({ cwd: projectCwd }));
+    expect(droidExtractDialogue(session).map((turn) => turn.text)).toEqual([
+      "current decision",
+      "recorded",
+    ]);
+    expect(droidSearch(session, "retracted").count).toBe(0);
+  });
+});
+
+describe.skipIf(!SQLITE_PY)(
+  "Antigravity WAL index and transcript steps",
+  () => {
+    const adapter = MEM_PLATFORMS.antigravity;
+    const custom = nodePath.join(fakeHome, "custom");
+    const gemini = nodePath.join(fakeHome, ".gemini");
+    function transcript(root: string, id: string, name = "transcript.jsonl") {
+      return nodePath.join(
+        root,
+        "brain",
+        id,
+        ".system_generated",
+        "logs",
+        name,
+      );
+    }
+    beforeEach(() => vi.stubEnv("ANTIGRAVITY_APP_DATA_DIR", "~/custom"));
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      rimraf(custom);
+      rimraf(gemini);
+      snapshotTestState.unstablePath = null;
+    });
+
+    it("lists readable conversations across products, retaining the preferred transcript and each workspace", () => {
+      const a = nodePath.join(fakeHome, "项目 space");
+      const b = nodePath.join(fakeHome, "other");
+      const paths = ["file:///bad%xx", pathToFileURL(a).href, b, b];
+      writeAntigravityIndex(custom, [
+        ["main", paths, undefined, "2026-06-01 12:00:00.123456789+02:30"],
+        ["missing", paths],
+      ]);
+      writeJsonl(transcript(custom, "main"), [
+        { type: "USER_INPUT", content: "short" },
+      ]);
+      const full = transcript(custom, "main", "transcript_full.jsonl");
+      writeJsonl(full, [
+        { created_at: "bad" },
+        { created_at: "2026-06-01 09:29:59.123456789" },
+      ]);
+      for (const product of [
+        "antigravity-cli",
+        "antigravity",
+        "antigravity-ide",
+      ]) {
+        const root = nodePath.join(gemini, product);
+        writeAntigravityIndex(root, [
+          ["main", paths],
+          [product, [b], "main"],
+        ]);
+        writeJsonl(transcript(root, "main"), []);
+        writeJsonl(transcript(root, product), []);
+      }
+      const warnings: MemWarning[] = [];
+      const all = adapter.list(mkFilter({ cwd: b }), warnings);
+      expect(warnings).toEqual([]);
+      expect(all.map((s) => s.id)).toEqual([
+        "main",
+        "antigravity-cli",
+        "antigravity",
+        "antigravity-ide",
+      ]);
+      expect(all[0]).toMatchObject({
+        title: "Title main",
+        cwd: a,
+        cwds: [a, b],
+        filePath: full,
+        created: "2026-06-01T09:29:59.123Z",
+        updated: "2026-06-01T09:30:00.123Z",
+      });
+      expect(all[1]).not.toHaveProperty("cwds");
+      expect(all[1]).toMatchObject({
+        parent_id: "main",
+        updated: nodeFs.statSync(all[1].filePath).mtime.toISOString(),
+      });
+      expect(adapter.list(mkFilter({ cwd: a }), []).map((s) => s.id)).toEqual([
+        "main",
+      ]);
+    });
+
+    it("omits empty and whitespace-only titles from session JSON", () => {
+      writeAntigravityIndex(custom, [
+        ["empty", []],
+        ["blank", []],
+      ]);
+      runPython(`
+import sqlite3
+with sqlite3.connect(${JSON.stringify(nodePath.join(custom, "conversation_summaries.db"))}) as db:
+    db.execute("UPDATE conversation_summaries SET title = CASE conversation_id WHEN 'empty' THEN '' ELSE '   ' END")
+`);
+      for (const id of ["empty", "blank"])
+        writeJsonl(transcript(custom, id), []);
+      const sessions = adapter.list(mkFilter(), []);
+      expect(sessions).toHaveLength(2);
+      for (const session of sessions) {
+        expect(session.title).toBeUndefined();
+        expect(JSON.parse(JSON.stringify(session))).not.toHaveProperty("title");
+      }
+    });
+
+    it("isolates user requests, records tool-only phase boundaries, and excludes checkpoint text from search", () => {
+      const filePath = transcript(custom, "dialogue");
+      const session: MemSessionInfo = {
+        platform: "antigravity",
+        id: "dialogue",
+        filePath,
+      };
+      writeJsonl(filePath, [
+        {
+          type: "USER_INPUT",
+          content:
+            "<USER_REQUEST>raw question</USER_REQUEST><PLAN>secret</PLAN>",
+        },
+        {
+          type: "USER_INPUT",
+          content:
+            "<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>follow up<USER_SETTINGS_CHANGE>y</USER_SETTINGS_CHANGE><SYSTEM_MESSAGE>z</SYSTEM_MESSAGE>",
+        },
+        { type: "USER_INPUT", content: "# AGENTS.md instructions for repo" },
+        ...["GENERIC", "SYSTEM_MESSAGE", "ERROR_MESSAGE"].map((type) => ({
+          type,
+          content: "secret",
+        })),
+        {
+          type: "PLANNER_RESPONSE",
+          thinking: "secret",
+          tool_calls: [
+            {
+              name: "run_command",
+              args: { CommandLine: "task.py create --slug demo" },
+            },
+            {
+              name: "run_command",
+              args: { command: "task.py start .trellis/tasks/demo" },
+            },
+            {
+              name: "run_command",
+              args: { cmd: "task.py create --slug next" },
+            },
+          ],
+        },
+        {
+          type: "PLANNER_RESPONSE",
+          content: "answer<system-reminder>secret</system-reminder>",
+        },
+        {
+          type: "CHECKPOINT",
+          content: "<system-reminder>secret</system-reminder>summary only",
+        },
+      ]);
+      const { turns, events } = adapter.collect(session, []);
+      expect(turns.slice(0, -1).map((t) => t.text)).toEqual([
+        "raw question",
+        "follow up",
+        "answer",
+      ]);
+      expect(turns.at(-1)).toMatchObject({
+        kind: "marker",
+        text: expect.stringContaining("summary only"),
+      });
+      expect(events.map((e) => [e.action, e.turnIndex])).toEqual([
+        ["create", 2],
+        ["start", 2],
+        ["create", 2],
+      ]);
+      expect(adapter.search(session, "summary", []).count).toBe(0);
+      expect(adapter.search(session, "secret", []).count).toBe(0);
+    });
+
+    it("distinguishes missing, corrupt, and unstable indexes", () => {
+      const warnings: MemWarning[] = [];
+      expect(adapter.list(mkFilter(), warnings)).toEqual([]);
+      expect(warnings).toEqual([]);
+      writeAntigravityIndex(custom, []);
+      const file = nodePath.join(custom, "conversation_summaries.db");
+      snapshotTestState.unstablePath = file;
+      expect(adapter.list(mkFilter(), warnings)).toEqual([]);
+      expect(warnings.map((w) => w.code)).toContain(
+        "antigravity-db-snapshot-unstable",
+      );
+      snapshotTestState.unstablePath = null;
+      nodeFs.writeFileSync(file, "broken");
+      expect(adapter.list(mkFilter(), warnings)).toEqual([]);
+      expect(warnings.map((w) => w.code)).toContain(
+        "antigravity-db-unreadable",
+      );
+    });
+  },
+);
 // ZCode adapter — reads from `~/.zcode/cli/db/db.sqlite` via the zero-dependency
 // SQLite parser. Fixtures are built with the system python sqlite3 module; the
 // whole block is skipped when no python interpreter is available so CI without

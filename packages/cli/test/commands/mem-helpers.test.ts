@@ -87,6 +87,10 @@ describe("buildFilter", () => {
     expect(f.cwd).toBeUndefined();
   });
 
+  it("rejects unknown platforms", () => {
+    expect(() => buildFilter({ platform: "gemini" })).toThrow();
+  });
+
   it("--global drops the cwd scope", () => {
     const f = buildFilter({ global: true });
     expect(f.cwd).toBeUndefined();

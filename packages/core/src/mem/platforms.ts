@@ -4,6 +4,12 @@
  */
 
 import {
+  antigravityListSessions,
+  antigravityExtractDialogue,
+  antigravitySearch,
+  collectAntigravityTurnsAndEvents,
+} from "./adapters/antigravity.js";
+import {
   claudeExtractDialogue,
   claudeListSessions,
   claudeSearch,
@@ -43,6 +49,12 @@ import {
   piSearch,
 } from "./adapters/pi.js";
 import {
+  collectDroidTurnsAndEvents,
+  droidExtractDialogue,
+  droidListSessions,
+  droidSearch,
+} from "./adapters/droid.js";
+import {
   collectZcodeTurnsAndEvents,
   prepareZcodeSessionStore,
   releaseZcodeSessionStore,
@@ -80,18 +92,25 @@ export interface MemPlatformAdapter {
 }
 
 export const MEM_PLATFORMS: Record<MemSourceKind, MemPlatformAdapter> = {
+  antigravity: {
+    phaseSupported: true,
+    list: antigravityListSessions,
+    extract: antigravityExtractDialogue,
+    search: antigravitySearch,
+    collect: collectAntigravityTurnsAndEvents,
+  },
   claude: {
     phaseSupported: true,
-    list: (f) => claudeListSessions(f),
-    extract: (s) => claudeExtractDialogue(s),
-    search: (s, kw) => claudeSearch(s, kw),
-    collect: (s) => collectClaudeTurnsAndEvents(s),
+    list: (f, warnings) => claudeListSessions(f, warnings),
+    extract: (s, warnings) => claudeExtractDialogue(s, warnings),
+    search: (s, kw, warnings) => claudeSearch(s, kw, warnings),
+    collect: (s, warnings) => collectClaudeTurnsAndEvents(s, warnings),
   },
   codex: {
     phaseSupported: true,
-    list: (f) => codexListSessions(f),
+    list: (f, warnings) => codexListSessions(f, warnings),
     extract: (s, warnings) => codexExtractDialogue(s, warnings),
-    search: (s, kw) => codexSearch(s, kw),
+    search: (s, kw, warnings) => codexSearch(s, kw, warnings),
     collect: (s, warnings) => collectCodexTurnsAndEvents(s, warnings),
   },
   grok: {
@@ -116,9 +135,16 @@ export const MEM_PLATFORMS: Record<MemSourceKind, MemPlatformAdapter> = {
   pi: {
     phaseSupported: true,
     list: (f) => piListSessions(f),
-    extract: (s) => piExtractDialogue(s),
-    search: (s, kw) => piSearch(s, kw),
-    collect: (s) => collectPiTurnsAndEvents(s),
+    extract: (s, warnings) => piExtractDialogue(s, warnings),
+    search: (s, kw, warnings) => piSearch(s, kw, warnings),
+    collect: (s, warnings) => collectPiTurnsAndEvents(s, warnings),
+  },
+  droid: {
+    phaseSupported: true,
+    list: (f, warnings) => droidListSessions(f, warnings),
+    extract: (s, warnings) => droidExtractDialogue(s, warnings),
+    search: (s, kw, warnings) => droidSearch(s, kw, warnings),
+    collect: (s, warnings) => collectDroidTurnsAndEvents(s, warnings),
   },
   zcode: {
     phaseSupported: true,

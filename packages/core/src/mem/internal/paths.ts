@@ -2,8 +2,8 @@
  * Default home-based session roots for the persisted-session adapters.
  *
  * `HOME` is captured once at module load — consumers that need to point the
- * adapters at a fake home (tests) must mock `node:os` before importing any
- * mem module.
+ * adapters at a fake home (tests, the baseline corpus) must mock `node:os`
+ * before importing any mem module.
  */
 
 import * as fs from "node:fs";
@@ -13,6 +13,7 @@ import * as path from "node:path";
 export const HOME = os.homedir();
 export const CLAUDE_PROJECTS = path.join(HOME, ".claude", "projects");
 export const CODEX_SESSIONS = path.join(HOME, ".codex", "sessions");
+export const DROID_SESSIONS = path.join(HOME, ".factory", "sessions");
 /** ZCode (Zhipu) persisted-session SQLite store. The companion `-wal` file is
  * auto-detected by the readonly parser. */
 export const ZCODE_DB = path.join(HOME, ".zcode", "cli", "db", "db.sqlite");
@@ -139,6 +140,15 @@ function expandHome(p: string): string {
   return p;
 }
 
+export function antigravityAppDataDirs(): string[] {
+  const custom = process.env.ANTIGRAVITY_APP_DATA_DIR?.trim();
+  const roots = ["antigravity-cli", "antigravity", "antigravity-ide"].map(
+    (name) => path.join(HOME, ".gemini", name),
+  );
+  if (custom) roots.unshift(expandHome(custom));
+  return [...new Set(roots.map((root) => path.resolve(root)))];
+}
+
 export const PI_AGENT_DIR = expandHome(
   process.env.PI_CODING_AGENT_DIR ?? path.join(HOME, ".pi", "agent"),
 );
@@ -168,6 +178,12 @@ function readPiSettingsSessionDir(settingsFile: string): string | undefined {
  * `/Users/x/.codex/...` → `-Users-x--codex-...`, `snap_note` → `snap-note`. */
 export function claudeProjectDirFromCwd(cwd: string): string {
   return path.join(CLAUDE_PROJECTS, cwd.replace(/[/\\:_.]/g, "-"));
+}
+
+/** Droid names a project dir by replacing every path separator and drive
+ * colon in the cwd with `-`; dots are kept (`/a/.b` → `-a-.b`). */
+export function droidProjectDirName(cwd: string): string {
+  return path.resolve(cwd).replace(/[/\\:]/g, "-");
 }
 
 /** Grok names each project dir with the URL-encoded absolute cwd, e.g.

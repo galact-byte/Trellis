@@ -22,6 +22,7 @@ import {
 } from "vitest";
 import * as nodeFs from "node:fs";
 import * as nodePath from "node:path";
+import { findPythonForSqlite, writeAntigravityIndex } from "../../../core/test/mem/sqlite-fixture.js";
 
 const { fakeHome } = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -200,6 +201,7 @@ describe("runMem subcommand integration", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    nodeFs.rmSync(nodePath.join(fakeHome, ".gemini"), { recursive: true, force: true });
     nodeFs.rmSync(CLAUDE_PROJECTS, { recursive: true, force: true });
     nodeFs.rmSync(nodePath.join(fakeHome, ".pi"), {
       recursive: true,
@@ -209,8 +211,129 @@ describe("runMem subcommand integration", () => {
       recursive: true,
       force: true,
     });
+    nodeFs.rmSync(projectCwd, { recursive: true, force: true });
     noop();
   });
+
+  it.skipIf(!findPythonForSqlite())(
+    "reads Antigravity dialogue and child sessions from the secondary workspace",
+    () => {
+      const root = nodePath.join(fakeHome, ".gemini", "antigravity-cli");
+      const first = nodePath.join(fakeHome, "primary");
+      const parent = sessionId; // The Claude fixture has the same host-local ID.
+      const child = "agy-child";
+      writeAntigravityIndex(root, [
+        [parent, [first, projectCwd, projectCwd]],
+        [child, [projectCwd], parent],
+      ]);
+      const transcript = (id: string) =>
+        nodePath.join(
+          root,
+          "brain",
+          id,
+          ".system_generated",
+          "logs",
+          "transcript.jsonl",
+        );
+      const command = (cmd: string) => ({
+        type: "PLANNER_RESPONSE",
+        tool_calls: [{ name: "run_command", args: { CommandLine: cmd } }],
+      });
+      writeJsonl(transcript(parent), [
+        command("task.py create --slug demo"),
+        { type: "USER_INPUT", content: "budget discussion" },
+        command("task.py start .trellis/tasks/demo"),
+        { type: "PLANNER_RESPONSE", content: "allow two retries" },
+        { type: "CHECKPOINT", content: "summary only" },
+        { type: "USER_INPUT", content: "after compaction" },
+      ]);
+      writeJsonl(transcript(child), [
+        { type: "USER_INPUT", content: "child evidence" },
+      ]);
+      function json(...args: string[]) {
+        logs.length = 0;
+        runMem([
+          ...args,
+          "--platform",
+          "antigravity",
+          "--cwd",
+          projectCwd,
+          "--json",
+        ]);
+        return JSON.parse(logs.join("\n"));
+      }
+      expect(json("list")).toHaveLength(2);
+      expect(json("search", "child", "--include-children")).toMatchObject([
+        { session: { id: parent }, descendants_merged: 1 },
+      ]);
+      logs.length = 0;
+      runMem([
+        "search",
+        "child evidence",
+        "--include-children",
+        "--cwd",
+        projectCwd,
+        "--json",
+      ]);
+      expect(JSON.parse(logs.join("\n"))).toMatchObject([
+        { session: { platform: "antigravity", id: parent } },
+      ]);
+      expect(json("context", parent.slice(0, 8))).toMatchObject({
+        anchor: "before-compaction",
+        turns: [{ text: "budget discussion" }, { text: "allow two retries" }],
+      });
+      for (const [scope, visible] of [
+        [["--cwd", first], false],
+        [["--cwd", projectCwd], true],
+        [["--global"], true],
+      ] as const) {
+        logs.length = 0;
+        runMem([
+          "context",
+          parent,
+          "--platform",
+          "antigravity",
+          "--include-children",
+          "--grep",
+          "child",
+          "--around",
+          "0",
+          ...scope,
+          "--json",
+        ]);
+        expect(JSON.parse(logs.join("\n"))).toMatchObject({
+          merged_children: visible ? 1 : 0,
+          turns: visible ? [{ text: "child evidence" }] : [],
+        });
+      }
+      expect(json("extract", parent, "--phase", "brainstorm")).toMatchObject({
+        windows: [{ label: "demo" }],
+        turns: [{ text: "budget discussion" }],
+      });
+      expect(json("projects")).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ cwd: first, sessions: 1 }),
+          expect.objectContaining({
+            cwd: nodePath.resolve(projectCwd),
+            sessions: 2,
+          }),
+        ]),
+      );
+      const { hits } = json(
+        "recall",
+        "allow two retries",
+        "--source",
+        "history",
+      );
+      expect(hits[0]).toMatchObject({
+        sourceKind: "antigravity",
+        sessionId: parent,
+      });
+      expect(json("read", hits[0].ref).reads[0].text).toContain(
+        "allow two retries",
+      );
+    },
+  );
 
   // ---------- list ----------
 
@@ -369,6 +492,72 @@ describe("runMem subcommand integration", () => {
       /__exit__:2/,
     );
     expect(errs.join("\n")).toMatch(/session not found/);
+    expect(errs.join("\n")).toMatch(
+      /session-history-missing|no readable history/,
+    );
+  });
+
+  it("context without grep shows the pre-compact limit, not the opening", () => {
+    const id = "compact-cli-session-0001";
+    writeJsonl(nodePath.join(projectDir, `${id}.jsonl`), [
+      {
+        type: "user",
+        cwd: projectCwd,
+        timestamp: "2026-04-15T10:00:00Z",
+        message: { role: "user", content: "opening greeting alpha" },
+      },
+      {
+        type: "user",
+        cwd: projectCwd,
+        timestamp: "2026-04-15T10:01:00Z",
+        message: { role: "user", content: "filler one" },
+      },
+      {
+        type: "user",
+        cwd: projectCwd,
+        timestamp: "2026-04-15T10:02:00Z",
+        message: { role: "user", content: "filler two" },
+      },
+      {
+        type: "user",
+        cwd: projectCwd,
+        timestamp: "2026-04-15T10:03:00Z",
+        message: { role: "user", content: "filler three" },
+      },
+      {
+        type: "user",
+        cwd: projectCwd,
+        timestamp: "2026-04-15T10:04:00Z",
+        message: {
+          role: "user",
+          content: "The provider allows at most two retries.",
+        },
+      },
+      {
+        type: "user",
+        cwd: projectCwd,
+        isCompactSummary: true,
+        timestamp: "2026-04-15T11:00:00Z",
+        message: {
+          role: "user",
+          content: "summary mentioned retries in general",
+        },
+      },
+    ]);
+    runMem([
+      "context",
+      id,
+      "--cwd",
+      projectCwd,
+      "--turns",
+      "3",
+      "--around",
+      "0",
+    ]);
+    const text = logs.join("\n");
+    expect(text).toContain("before the latest compaction boundary");
+    expect(text).toContain("at most two retries");
+    expect(text).not.toContain("opening greeting alpha");
   });
 
   // ---------- extract ----------
@@ -662,13 +851,280 @@ describe("runMem subcommand integration", () => {
     expect(ours?.by_platform.claude).toBe(1);
   });
 
+  // ---------- recall / read (unified lookup) ----------
+
+  // A real on-disk project dir so `discoverDocs` has documents to find. The
+  // session fixture's cwd points here too, so recall sees one project.
+  function seedProjectDocs(): void {
+    nodeFs.mkdirSync(nodePath.join(projectCwd, "docs"), { recursive: true });
+    nodeFs.writeFileSync(
+      nodePath.join(projectCwd, "README.md"),
+      "# mem-int-project\n\nIdempotency is enforced per request key.\n",
+    );
+    nodeFs.writeFileSync(
+      nodePath.join(projectCwd, "docs", "billing.md"),
+      "# Billing\n\nRetries must not double-charge a customer.\n",
+    );
+  }
+
+  it("recall/read: surfaces superseded lineage without expanding the successor", () => {
+    nodeFs.mkdirSync(nodePath.join(projectCwd, ".trellis", "research"), {
+      recursive: true,
+    });
+    nodeFs.writeFileSync(
+      nodePath.join(projectCwd, ".trellis", "research", "new-topic.md"),
+      "# New topic\n\nSUCCESSOR_ONLY lineage needle\n",
+    );
+    nodeFs.writeFileSync(
+      nodePath.join(projectCwd, ".trellis", "research", "old-topic.md"),
+      "---\nstatus: superseded\nsuperseded_by: .trellis/research/new-topic.md\n---\n\n# Old topic\n\nlineage needle OLD_ONLY\n",
+    );
+    runMem(["recall", "lineage needle", "--cwd", projectCwd, "--limit", "2"]);
+    const recalled = logs.join("\n");
+    expect(recalled).toContain(".trellis/research/new-topic.md");
+    expect(recalled).toContain("superseded → .trellis/research/new-topic.md");
+    expect(recalled.indexOf("new-topic.md")).toBeLessThan(
+      recalled.indexOf("old-topic.md"),
+    );
+    logs.length = 0;
+    runMem(["recall", "OLD_ONLY", "--cwd", projectCwd, "--json"]);
+    const parsed = JSON.parse(logs.join("\n")) as {
+      hits: { ref: string; status?: string; supersededBy?: string }[];
+    };
+    const old = parsed.hits[0];
+    expect(old?.status).toBe("superseded");
+    expect(old?.supersededBy).toBe(".trellis/research/new-topic.md");
+    logs.length = 0;
+    runMem(["read", old?.ref ?? "", "--cwd", projectCwd]);
+    const readOut = logs.join("\n");
+    expect(readOut).toContain("superseded by: .trellis/research/new-topic.md");
+    expect(readOut).toContain("OLD_ONLY");
+    expect(readOut).not.toContain("SUCCESSOR_ONLY");
+  });
+
+  it("recall/read: agree on a bad successor and do not follow an excluded path", () => {
+    const research = nodePath.join(projectCwd, ".trellis", "research");
+    nodeFs.mkdirSync(research, { recursive: true });
+    nodeFs.mkdirSync(nodePath.join(projectCwd, "node_modules", "pkg"), {
+      recursive: true,
+    });
+    nodeFs.writeFileSync(
+      nodePath.join(projectCwd, "node_modules", "pkg", "README.md"),
+      "# Dep\n\nNODE_MODULES_RULE\n",
+    );
+    nodeFs.writeFileSync(
+      nodePath.join(research, "broken.md"),
+      "---\nstatus: superseded\nsuperseded_by: .trellis/research/missing.md\n---\n\n# Broken\n\nBROKEN_NEEDLE\n",
+    );
+    nodeFs.writeFileSync(
+      nodePath.join(research, "excluded.md"),
+      "---\nstatus: superseded\nsuperseded_by: node_modules/pkg/README.md\n---\n\n# Excluded\n\nEXCLUDED_NEEDLE\n",
+    );
+    runMem(["recall", "BROKEN_NEEDLE", "--cwd", projectCwd]);
+    const broken = logs.join("\n");
+    expect(broken).toContain("lineage missing-target");
+    expect(broken).not.toContain("superseded →");
+    logs.length = 0;
+    runMem(["recall", "BROKEN_NEEDLE", "--cwd", projectCwd, "--json"]);
+    const parsed = JSON.parse(logs.join("\n")) as {
+      hits: { ref: string; lineageFault?: string; supersededBy?: string }[];
+    };
+    expect(parsed.hits[0]?.lineageFault).toBe("missing-target");
+    expect(parsed.hits[0]?.supersededBy).toBeUndefined();
+    logs.length = 0;
+    runMem(["read", parsed.hits[0]?.ref ?? "", "--cwd", projectCwd]);
+    const readOut = logs.join("\n");
+    expect(readOut).toContain("lineage missing-target");
+    expect(readOut).toContain("BROKEN_NEEDLE");
+    logs.length = 0;
+    runMem(["recall", "EXCLUDED_NEEDLE", "--cwd", projectCwd]);
+    const excluded = logs.join("\n");
+    expect(excluded).toContain("lineage missing-target");
+    expect(excluded).not.toContain("NODE_MODULES_RULE");
+  });
+
+  it("recall: finds a project document with a doc ref", () => {
+    seedProjectDocs();
+    runMem(["recall", "idempotency", "--cwd", projectCwd]);
+    const joined = logs.join("\n");
+    expect(joined).toContain("[doc] README.md");
+    expect(joined).toContain("ref: doc:v1:");
+    expect(joined).toContain("Idempotency");
+    expect(joined).toMatch(/\d+ hit\(s\)/);
+  });
+
+  it("keeps the catalog out of search and suggests a rewrite only when a zero-hit hint fits", () => {
+    seedProjectDocs();
+    nodeFs.mkdirSync(nodePath.join(projectCwd, ".trellis"), { recursive: true });
+    nodeFs.writeFileSync(nodePath.join(projectCwd, ".trellis", "index.md"),
+      "- docs/billing.md — CATALOG_ONLY_TOKEN\n");
+    runMem(["recall", "CATALOG_ONLY_TOKEN", "--cwd", projectCwd]);
+    expect(logs.join("\n")).toContain("(no matches)");
+    expect(logs.join("\n")).toContain("Try a project term");
+    logs.length = 0;
+    runMem(["recall", "CATALOG_ONLY_TOKEN", "--cwd", projectCwd, "--max-chars", "45"]);
+    expect(logs.join("\n")).toContain("(no matches)");
+    expect(logs.join("\n")).not.toContain("Try a project term");
+    logs.length = 0;
+    runMem(["recall", "double-charge", "--cwd", projectCwd]);
+    expect(logs.join("\n")).toContain("docs/billing.md");
+    expect(logs.join("\n")).not.toContain("Try a project term");
+  });
+
+  it("search stays conversation-only while recall can find project notes", () => {
+    seedProjectDocs();
+    runMem(["search", "double-charge", "--cwd", projectCwd, "--json"]);
+    expect(JSON.parse(logs.join("\n"))).toEqual([]);
+    logs.length = 0;
+    runMem(["recall", "double-charge", "--cwd", projectCwd, "--json"]);
+    expect(
+      JSON.parse(logs.join("\n")).hits.some(
+        (hit: { path?: string }) => hit.path === "docs/billing.md",
+      ),
+    ).toBe(true);
+  });
+
+  it("recall --json: emits {hits,totalHits,incomplete,warnings}", () => {
+    seedProjectDocs();
+    runMem(["recall", "double-charge", "--cwd", projectCwd, "--json"]);
+    const parsed = JSON.parse(logs.join("\n")) as {
+      hits: {
+        sourceKind: string;
+        ref: string;
+        path?: string;
+        excerpt: string;
+      }[];
+      totalHits: number;
+      incomplete: boolean;
+    };
+    const hit = parsed.hits.find((h) => h.path === "docs/billing.md");
+    expect(hit?.sourceKind).toBe("doc");
+    expect(hit?.excerpt).toContain("double-charge");
+    expect(parsed.totalHits).toBeGreaterThan(0);
+  });
+
+  it("recall: surfaces a matching dialogue session by ref", () => {
+    runMem(["recall", "memory leak", "--source", "history", "--cwd", projectCwd]);
+    const joined = logs.join("\n");
+    expect(joined).toContain("session:v1:");
+    expect(joined).toContain("unbounded caches");
+  });
+
+  it("recall: missing query exits non-zero", () => {
+    expect(() => runMem(["recall"])).toThrow(/__exit__:2/);
+    expect(errs.join("\n")).toContain("usage: recall <query>");
+  });
+
+  it("rejects an unknown or missing source selector", () => {
+    for (const value of [["--source", "files"], ["--source"]]) {
+      expect(() => runMem(["recall", "needle", ...value])).toThrow(/__exit__:2/);
+    }
+    expect(errs.join("\n")).toContain("--source expects docs, history, or all");
+  });
+
+  function recallRef(query: string, sourceKind: string): string {
+    runMem(["recall", query, "--source", sourceKind === "doc" ? "docs" : "history", "--cwd", projectCwd, "--json"]);
+    const result = JSON.parse(logs.join("\n")) as {
+      hits: { ref: string; sourceKind: string }[];
+    };
+    logs.length = 0;
+    const ref = result.hits.find((h) => h.sourceKind === sourceKind)?.ref;
+    if (!ref) throw new Error("fixture did not return an expandable ref");
+    return ref;
+  }
+
+  it("read: expands a doc ref back to its text", () => {
+    seedProjectDocs();
+    runMem(["read", recallRef("idempotency", "doc"), "--cwd", projectCwd]);
+    const joined = logs.join("\n");
+    expect(joined).toContain("--- doc:v1:");
+    expect(joined).toContain("Idempotency");
+  });
+
+  it("read: expands a session ref to its surrounding turns", () => {
+    runMem(["read", recallRef("memory leak", "claude"), "--cwd", projectCwd]);
+    const joined = logs.join("\n");
+    expect(joined).toContain("--- session:v1:");
+    expect(joined).toContain("memory leak");
+  });
+
+  it("read --json: emits a reads array", () => {
+    seedProjectDocs();
+    runMem([
+      "read",
+      recallRef("double-charge", "doc"),
+      "--cwd",
+      projectCwd,
+      "--json",
+    ]);
+    const parsed = JSON.parse(logs.join("\n")) as {
+      reads: { ref: string; text: string; sourceKind: string }[];
+    };
+    expect(parsed.reads).toHaveLength(1);
+    expect(parsed.reads[0]?.sourceKind).toBe("doc");
+    expect(parsed.reads[0]?.text).toContain("double-charge");
+  });
+
+  it("read: refuses a ref that escapes the project", () => {
+    seedProjectDocs();
+    runMem(["read", "doc:../../etc/passwd:1", "--cwd", projectCwd, "--json"]);
+    const parsed = JSON.parse(logs.join("\n")) as { reads: unknown[] };
+    expect(parsed.reads).toEqual([]);
+    expect(errs.join("\n")).toContain("invalid or unversioned ref");
+  });
+
+  it("recall caps complete rendered JSON and text including headers", () => {
+    seedProjectDocs();
+    for (const jsonFlag of [[], ["--json"]]) {
+      logs.length = 0;
+      runMem([
+        "recall",
+        "idempotency",
+        "--cwd",
+        projectCwd,
+        "--max-chars",
+        "400",
+        ...jsonFlag,
+      ]);
+      expect(logs.join("\n").length + 1).toBeLessThanOrEqual(400);
+    }
+  });
+
+  it("read caps a rendered batch and rejects an unrepresentable status budget", () => {
+    seedProjectDocs();
+    const ref = recallRef("double-charge", "doc");
+    runMem(["read", ref, "--cwd", projectCwd, "--max-chars", "400", "--json"]);
+    expect(logs.join("\n").length + 1).toBeLessThanOrEqual(400);
+    logs.length = 0;
+    expect(() =>
+      runMem([
+        "recall",
+        "idempotency",
+        "--cwd",
+        projectCwd,
+        "--max-chars",
+        "0",
+        "--json",
+      ]),
+    ).toThrow(/__exit__:2/);
+    expect(logs).toEqual([]);
+  });
+
+  it("read: missing ref exits non-zero", () => {
+    expect(() => runMem(["read"])).toThrow(/__exit__:2/);
+    expect(errs.join("\n")).toContain("usage: read <ref...>");
+  });
+
   // ---------- help / unknown ----------
 
   it("help command prints usage", () => {
     runMem(["help"]);
     const joined = logs.join("\n");
     expect(joined).toContain("trellis mem");
-    expect(joined).toContain("claude|codex|devin|grok|opencode|pi|zcode|all");
+    expect(joined).toContain(
+      "claude|codex|devin|grok|opencode|pi|zcode|droid|antigravity|all",
+    );
+    expect(joined).toContain("--phase brainstorm|implement|all");
   });
 
   it("unknown command exits non-zero with 'unknown command' error", () => {

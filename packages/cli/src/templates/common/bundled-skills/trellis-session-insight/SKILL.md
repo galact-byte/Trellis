@@ -1,6 +1,6 @@
 ---
 name: trellis-session-insight
-description: "Reach into past AI conversation history through the `trellis mem` CLI. Use whenever the user asks 'how did we solve X last time', 'have we discussed this before', 'what was the decision on X', 'remind me what we did in this task', '上次怎么解的', '之前讨论过吗', '想起一段对话', or when starting a brainstorm that overlaps prior work, debugging a familiar bug, continuing a task across sessions, or doing a finish-work review. Returns raw past dialogue; decide for the moment whether to update spec, append to task notes, quote inline in the answer, or just internalize."
+description: "Find project knowledge (spec, research, journal, README, docs) and past AI conversation history through the `trellis mem` CLI. Use whenever the user asks 'how did we solve X last time', 'have we discussed this before', 'what was the decision on X', 'remind me what we did in this task', '上次怎么解的', '之前讨论过吗', '想起一段对话', or when starting a brainstorm that overlaps prior work, debugging a familiar bug, continuing a task across sessions, or doing a finish-work review. Returns raw past dialogue; decide for the moment whether to update spec, append to task notes, quote inline in the answer, or just internalize."
 ---
 
 # Trellis Session Insight
@@ -11,7 +11,12 @@ It is intentionally a **capability skill, not a workflow**. There is no fixed ou
 
 ## What `trellis mem` is
 
-A local CLI that indexes the user's past Claude Code, Codex, Devin CLI, Grok, OpenCode, Pi Agent, and ZCode conversation logs and lets you list, search, slice by Trellis task boundaries, and dump cleaned dialogue from them. Claude and Codex use `~/.claude/projects/` and `~/.codex/sessions/`. Devin CLI (Cognition terminal agent, not `trellis init --devin` Desktop) uses `~/.local/share/devin/cli/sessions.db`. Grok uses `~/.grok/sessions/`. OpenCode uses `~/.local/share/opencode/opencode.db` (zero-dependency SQLite reader). Pi uses its default or environment-configured session root, global `~/.pi/agent/settings.json`, and the scoped project's `.pi/settings.json`; relative `sessionDir` values resolve from the settings file directory. Project-local Pi settings require project-scoped lookup through the current cwd or `--cwd`. ZCode uses `~/.zcode/cli/db/db.sqlite`.
+A local CLI with two layers:
+
+- **`recall` / `read`** search the current project's Markdown knowledge (`.trellis/spec`, `.trellis/research`, `.trellis/workspace`, root `README*.md` / `AGENTS.md` / `CLAUDE.md`, `docs/`) and, with `--source history|all`, past conversations. Each hit carries a source-linked ref that `read` expands.
+- **`list` / `search` / `context` / `extract` / `projects`** work on conversations only, for when the original dialogue is specifically needed.
+
+Conversation sources: Claude Code, Codex, Devin CLI, Grok, OpenCode V1, Pi Agent, ZCode, Factory Droid, and Antigravity. Claude and Codex use `~/.claude/projects/` and `~/.codex/sessions/`. Devin CLI (Cognition terminal agent, not `trellis init --devin` Desktop) uses `~/.local/share/devin/cli/sessions.db`. Grok uses `~/.grok/sessions/`. OpenCode uses `~/.local/share/opencode/opencode.db` (zero-dependency SQLite reader). Pi uses its default or environment-configured session root, global `~/.pi/agent/settings.json`, and the scoped project's `.pi/settings.json`; relative `sessionDir` values resolve from the settings file directory. Project-local Pi settings require project-scoped lookup through the current cwd or `--cwd`. ZCode uses `~/.zcode/cli/db/db.sqlite`. Factory Droid uses `~/.factory/sessions/`. Antigravity uses `~/.gemini/antigravity-cli/`, `~/.gemini/antigravity/`, or `~/.gemini/antigravity-ide/`.
 
 Nothing in `mem` is uploaded. All reads are local.
 
@@ -49,7 +54,20 @@ Trellis does not prescribe a single destination. Forcing every recall into a fix
 
 ## How to call it
 
-Full CLI reference is in `references/cli-quick-reference.md`. The 80% case is one of:
+Full CLI reference is in `references/cli-quick-reference.md`. Start with `recall`; it is the default entry point:
+
+```bash
+# Project documents first (default --source docs, 3 hits).
+trellis mem recall "<topic or path>"
+# Original wording, rejected alternatives, or an undocumented discussion.
+trellis mem recall "<topic>" --source history
+# Only when the excerpts leave a question unresolved; reuse refs verbatim.
+trellis mem read "<ref from recall>" "<another ref>"
+```
+
+Start with two to five topic words or exact identifiers in the language of the material. If an excerpt already answers the question with its source and conditions, cite it and stop; `read` is not a mandatory verification step. Refs carry a source fingerprint — if the source changed, recall again instead of trusting old text. `weak` describes lexical overlap only; `incomplete` means part of the source scope could not be scanned; a `history-gap` warning marks missing content in a readable transcript (pre-compaction replies, encrypted messages). Absence of a hit leaves the question open.
+
+For explicit conversation-only work:
 
 ```bash
 # Find sessions whose contents mention a keyword (project-scope is default;
@@ -69,6 +87,10 @@ trellis mem projects   # → list active project cwds, then narrow
 ```
 
 Phase slicing (`--phase brainstorm|implement|all`) cuts the session at `task.py create` and `task.py start` boundaries. For a finish-work review of the current task, `--phase brainstorm` recovers the planning discussion and `--phase implement` recovers the execution loop. Default is `all`.
+
+## Organize selected history (only on request)
+
+When the user explicitly asks to turn selected sessions or supplied Markdown/text exports into project documents, follow `references/organize-history.md`. That request authorizes saving clearly confirmed knowledge through `trellis-update-spec`; ordinary lookup still requires no write-back.
 
 ## Triggering patterns
 

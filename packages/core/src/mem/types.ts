@@ -15,6 +15,8 @@ export const MEM_SOURCE_KINDS = [
   "opencode",
   "pi",
   "zcode",
+  "droid",
+  "antigravity",
 ] as const;
 export type MemSourceKind = (typeof MEM_SOURCE_KINDS)[number];
 export type MemSourceFilter = MemSourceKind | "all";
@@ -55,10 +57,12 @@ export interface MemSessionInfo {
   id: string;
   title?: string;
   cwd?: string;
+  /** All workspace paths when a session spans multiple workspaces. */
+  cwds?: string[];
   created?: string;
   updated?: string;
   filePath: string;
-  /** OpenCode only: parent session id (sub-agent chain). */
+  /** Parent session id for sub-agent chains (OpenCode, Droid, Antigravity). */
   parent_id?: string;
 }
 
@@ -85,6 +89,8 @@ export interface SearchHit {
 export interface MemWarning {
   code: string;
   message: string;
+  /** A readable history store omitted content, for example during compact. */
+  kind?: "history-gap";
 }
 
 export interface MemSearchMatch {
@@ -111,6 +117,9 @@ export interface MemContextTurn {
   isHit: boolean;
 }
 
+/** Where a no-query context window was anchored. `query` means `--grep` ranked hits. */
+export type MemContextAnchor = "opening" | "before-compaction" | "query";
+
 export interface MemContextResult {
   session: MemSessionInfo;
   query?: string;
@@ -119,6 +128,11 @@ export interface MemContextResult {
   mergedChildren: number;
   budgetUsed: number;
   maxChars: number;
+  /**
+   * `before-compaction` is the turns immediately before the latest compaction
+   * boundary. `opening` is the start of a session that has no boundary.
+   */
+  anchor: MemContextAnchor;
   turns: MemContextTurn[];
   warnings: MemWarning[];
 }
@@ -182,7 +196,7 @@ export interface ListMemSessionsOptions {
 export interface SearchMemSessionsOptions {
   keyword: string;
   filter?: MemFilter;
-  /** Merge OpenCode sub-agent descendants into their parent before searching. */
+  /** Merge OpenCode, Droid, or Antigravity sub-agent descendants into their parent before searching. */
   includeChildren?: boolean;
 }
 
@@ -212,4 +226,120 @@ export interface ExtractMemDialogueOptions {
 export interface ListMemProjectsOptions {
   filter?: MemFilter;
   onWarning?: (warning: MemWarning) => void;
+}
+
+// ---------- unified recall (v0.2.1) ----------
+
+/** Where a recall hit came from. Dialogue platforms stay separate so a result
+ * names the host that recorded it. */
+export type RecallSourceKind = MemSourceKind | "doc";
+
+export type RecallScope = "docs" | "history" | "all";
+
+/** How strong the lexical match was. `weak` marks partial coverage or a query echo. */
+export type RecallStrength = "strong" | "weak";
+
+/** Why a declared `superseded_by` target was not treated as the current note. */
+export type LineageFault =
+  | "missing-target"
+  | "escapes-project"
+  | "self"
+  | "cycle"
+  | "bounded";
+
+/**
+ * One recall hit. The same shape covers a document section and a dialogue
+ * window, so a caller renders either without knowing which store it came from.
+ * Unknown fields are omitted rather than invented.
+ */
+export interface RecallHit {
+  sourceKind: RecallSourceKind;
+  /** Passed back to `readMemRefs` to expand this hit. */
+  ref: string;
+  title?: string;
+  /** Document heading or dialogue speaker of the matched text. */
+  section?: string;
+  excerpt: string;
+  /** Document location. Absent for dialogue hits. */
+  path?: string;
+  line?: number;
+  /** Dialogue location. Absent for document hits. */
+  sessionId?: string;
+  turn?: number;
+  /** The query terms that matched, strongest first. */
+  matchedTerms: string[];
+  strength: RecallStrength;
+  /**
+   * `archived` for research archive / migrated legacy hits;
+   * `superseded` when a local lineage mark says so. Otherwise omitted.
+   */
+  status?: "archived" | "superseded";
+  /**
+   * Repo-relative successor when `superseded_by` resolves to a different
+   * allowed in-project Markdown file. The successor body is not copied here.
+   */
+  supersededBy?: string;
+  /** Bounded text of the last current note in the declared chain. */
+  successorExcerpt?: string;
+  /** Set when the declared target cannot be followed. */
+  lineageFault?: LineageFault;
+  /** Source time when one is known. A file mtime is never used here. */
+  sourceTime?: string;
+}
+
+export interface RecallResult {
+  source: RecallScope;
+  /** Ranked hits, capped at the requested limit. */
+  hits: RecallHit[];
+  /** Hits found before the cap. */
+  totalHits: number;
+  /** Requested sources could not be fully scanned. Content gaps have their own warnings. */
+  incomplete: boolean;
+  /** Results or excerpts exceeded the display cap. */
+  truncated: boolean;
+  warnings: MemWarning[];
+}
+
+export interface RecallMemOptions {
+  query: string;
+  /** Search project documents by default. Platform filters apply to history. */
+  source?: RecallScope;
+  /** Project directory. Defaults to the working directory. */
+  cwd?: string;
+  /** Max hits to return (default 3). */
+  limit?: number;
+  /** Total compact-JSON evidence-record character budget across all hits (default 3000). */
+  maxChars?: number;
+  platform?: MemSourceFilter;
+}
+
+/** One expanded source, returned by `readMemRefs`. */
+export interface RecallRead {
+  ref: string;
+  sourceKind: RecallSourceKind;
+  title?: string;
+  text: string;
+  path?: string;
+  sessionId?: string;
+  /** Set when the source moved or changed since the ref was built. */
+  changed?: boolean;
+  truncated?: boolean;
+  /** Document archive or supersession status, when known. */
+  status?: "archived" | "superseded";
+  /** Successor path only. Omitted when the target cannot be followed. */
+  supersededBy?: string;
+  lineageFault?: LineageFault;
+}
+
+export interface RecallReadResult {
+  reads: RecallRead[];
+  truncated: boolean;
+  warnings: MemWarning[];
+}
+
+export interface ReadMemRefsOptions {
+  refs: readonly string[];
+  cwd?: string;
+  /** Total compact-JSON evidence-record budget for the batch (default 4000). */
+  maxChars?: number;
 }
