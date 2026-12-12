@@ -1,9 +1,9 @@
 {
   "version": "0.8.0",
-  "description": "galact-byte fork first release (placeholder, finalized before publish)",
+  "description": "@galact-byte/trellis 首个版本：mem recall/read、按路径注入规范、子代理放行规则、精简会话启动注入",
   "breaking": false,
   "recommendMigrate": false,
-  "changelog": "TBD",
+  "changelog": "**新增：**\n- `trellis mem recall` 检索项目文档（`--source history|all` 含历史会话），`trellis mem read <ref>` 展开原文；新增 Factory Droid、Antigravity 会话读取。\n- 规范文件头声明 `paths:` 后，编辑匹配文件时自动注入（Claude Code、Codex、OpenCode、Pi）；标记 `status: superseded` / `superseded_by:` 的规范不再注入。\n- `.trellis/config.yaml` 新增全平台 `dispatch_mode`，`inline` 时完全不派子代理。\n- 可按任务、个人、团队选择 workflow，`trellis workflow create <id>` 新建自定义 workflow。\n\n**变更：**\n- 小改动直接完成不建任务；复杂需求直接建任务，开工前仍审阅计划。\n- 实现与检查默认在主会话完成，只有带 design.md 的收尾检查、两个以上独立子任务并行或用户明确要求时开子代理。\n- 会话启动只注入任务状态、规范目录与阶段索引，阶段细则按需读取。\n- init 不再生成占位规范，已有代码的项目建 bootstrap 任务按真实模块写规范。\n- finish-work 只在归档任务时写日志；检查阶段逐条对照 prd.md 验收标准。\n\n**修复：**\n- 归档从未提交过的任务时，自动提交不再失败。\n- 配置中的行内列表（如 `spec_injection.tools: []`）可正常解析。",
   "migrations": [],
-  "notes": "Run `npm install -g @galact-byte/trellis` then `trellis update`."
+  "notes": "从 @mindfoldhq/trellis 切换时先 `npm uninstall -g @mindfoldhq/trellis`，再 `npm install -g @galact-byte/trellis`，然后在项目中运行 `trellis update`。无需 `--migrate`。"
 }

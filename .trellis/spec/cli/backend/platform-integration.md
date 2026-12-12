@@ -14,7 +14,6 @@ paths:
   - packages/cli/test/regression.test.ts
   - packages/cli/scripts/copy-templates.js
   - README.md
-  - README_CN.md
   - .gitignore
 ---
 
@@ -689,10 +688,9 @@ file first, and use the role-specific pull fallback only when recovery fails.
 
 ### Step 7: Documentation
 
-| File           | Change                                         |
-| -------------- | ---------------------------------------------- |
-| `README.md`    | Add platform to supported tools list           |
-| `README_CN.md` | Add platform to supported tools list (Chinese) |
+| File        | Change                                                        |
+| ----------- | ------------------------------------------------------------- |
+| `README.md` | Update the supported tool count; mention the platform where its behaviour differs (e.g. the sub-agent table) |
 
 ### Step 8: Build Scripts
 

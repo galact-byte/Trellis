@@ -125,12 +125,16 @@ channel:
 #-------------------------------------------------------------------------------
 # Dispatch mode (all platforms)
 #-------------------------------------------------------------------------------
-# Default ("auto") keeps each platform's sub-agent dispatch: the main session
-# hands implement/check work to trellis-implement / trellis-check sub-agents
-# on platforms that support them. Set to "inline" to keep implementation and
-# checks in the main session everywhere: the per-turn workflow-state uses the
-# `*-inline` breadcrumbs, task start no longer requires implement.jsonl /
-# check.jsonl, and the Pi extension does not register `trellis_subagent`.
+# Default ("auto"): implementation stays in the main session, and sub-agents
+# are released only for a trellis-check on a task that has design.md, two or
+# more independent parallel prompts, or an explicit request in the user's
+# latest message. Pi / Oh My Pi enforce this in the `trellis_subagent` tool;
+# Claude Code enforces it in its PreToolUse hook (without the parallel case,
+# which one hook call cannot see); other platforms follow the workflow text.
+# Set to "inline" to never dispatch sub-agents: the per-turn workflow-state
+# uses the `*-inline` breadcrumbs, task start no longer requires
+# implement.jsonl / check.jsonl, and the Pi extension does not register
+# `trellis_subagent`.
 # "sub-agent" is an alias for "auto"; invalid values safely use inline mode.
 # `codex.dispatch_mode` below, when set, overrides this for Codex only.
 #
