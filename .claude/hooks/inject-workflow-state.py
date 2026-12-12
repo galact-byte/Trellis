@@ -434,7 +434,18 @@ def _load_hook_input() -> dict:
 
     def _read() -> None:
         try:
-            result_queue.put(sys.stdin.read())
+            data = bytearray()
+            while chunk := os.read(sys.stdin.fileno(), 65536):
+                data.extend(chunk)
+                if chunk.rstrip().endswith(b'}'):
+                    try:
+                        text = data.decode('utf-8-sig')
+                        json.loads(text)
+                        result_queue.put(text)
+                        return
+                    except json.JSONDecodeError:
+                        continue
+            result_queue.put('')
         except Exception as exc:
             result_queue.put(exc)
 

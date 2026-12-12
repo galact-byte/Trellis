@@ -70,6 +70,30 @@ program
   .version(VERSION, "-v, --version", "output the version number");
 
 program
+  .command("templates")
+  .description("列出默认市场和本机的规范与工作流")
+  .option("--refresh", "更新默认市场缓存")
+  .option("--add <directory>", "登记个人模板仓库的本地目录")
+  .action(async ({ add, refresh }: { add?: string; refresh?: boolean }) => {
+    const { localTemplates, registerLocalTemplates, ensureMarket } =
+      await import("../utils/local-templates.js");
+    if (add) registerLocalTemplates(add);
+    if (!add || refresh) {
+      try {
+        ensureMarket(refresh);
+      } catch (error) {
+        console.warn(String(error));
+        if (refresh || !localTemplates().length) process.exitCode = 1;
+      }
+    }
+    for (const entry of localTemplates())
+      console.log(`${entry.id}\t${entry.name}`);
+    for (const entry of localTemplates("workflow"))
+      console.log(`--workflow ${entry.id}\t${entry.name}`);
+    console.log("使用 trellis init -t <id>，或交互选择上游市场和自定义源。");
+  });
+
+program
   .command("init")
   .description("Initialize trellis in the current project")
   .option("--cursor", "Include Cursor commands")
@@ -110,7 +134,7 @@ program
   .option("--no-monorepo", "Skip monorepo detection")
   .option(
     "-t, --template <name>",
-    "Use a remote spec template (e.g., electron-fullstack)",
+    "Choose a local or remote spec (see trellis templates; e.g., market:python-cli)",
   )
   .option(
     "--overwrite",

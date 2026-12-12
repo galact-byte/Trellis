@@ -80,14 +80,20 @@ describe("upgrade command", () => {
     await upgrade({ tag: "latest" }, runner);
 
     expect(runner).toHaveBeenCalledWith(
-      "npm",
-      ["install", "-g", "@galact-byte/trellis@latest"],
+      process.platform === "win32" ? "cmd.exe" : "npm",
+      process.platform === "win32"
+        ? ["/d", "/s", "/c", "npm install -g @galact-byte/trellis@latest"]
+        : ["install", "-g", "@galact-byte/trellis@latest"],
       { stdio: "inherit", shell: false },
     );
     expect(log).toHaveBeenCalledWith(
       expect.stringContaining("trellis --version"),
     );
-    expect(log).toHaveBeenCalledWith(expect.stringContaining("which trellis"));
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining(
+        process.platform === "win32" ? "where trellis" : "which trellis",
+      ),
+    );
 
     log.mockRestore();
   });
@@ -96,8 +102,12 @@ describe("upgrade command", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const runner = vi.fn(() => ({ status: 1, signal: null }));
 
-    await expect(upgrade({ tag: "latest" }, runner)).rejects.toThrow(
-      /npm install failed with exit code 1\.[\s\S]*Troubleshooting:[\s\S]*Manual command: npm install -g @galact-byte\/trellis@latest[\s\S]*npm config get prefix[\s\S]*which trellis/,
+    const failure = upgrade({ tag: "latest" }, runner);
+    await expect(failure).rejects.toThrow(
+      /npm install failed with exit code 1\.[\s\S]*Troubleshooting:[\s\S]*Manual command: npm install -g @galact-byte\/trellis@latest[\s\S]*npm config get prefix/,
+    );
+    await expect(failure).rejects.toThrow(
+      process.platform === "win32" ? "where trellis" : "which trellis",
     );
 
     log.mockRestore();

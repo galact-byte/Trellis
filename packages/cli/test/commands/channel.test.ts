@@ -29,6 +29,7 @@ import {
   channelTitleSet,
 } from "../../src/commands/channel/title.js";
 import { channelThreadPost } from "../../src/commands/channel/threads.js";
+import * as channelEvents from "../../src/commands/channel/store/events.js";
 import { readChannelEvents } from "../../src/commands/channel/store/events.js";
 import { matchesEventFilter } from "../../src/commands/channel/store/filter.js";
 import {
@@ -246,10 +247,7 @@ describe("channel storage and forum channels", () => {
       textFile: bodyFile,
     });
 
-    const events = await readChannelEvents(
-      "file-post",
-      projectKey(projectDir),
-    );
+    const events = await readChannelEvents("file-post", projectKey(projectDir));
     expect(events.at(-1)).toMatchObject({
       kind: "thread",
       action: "comment",
@@ -341,10 +339,7 @@ describe("channel storage and forum channels", () => {
     });
     await channelTitleClear("defaults", {});
 
-    const events = await readChannelEvents(
-      "defaults",
-      projectKey(projectDir),
-    );
+    const events = await readChannelEvents("defaults", projectKey(projectDir));
     expect(events.slice(-4).map((event) => event.by)).toEqual([
       "main",
       "main",
@@ -354,9 +349,7 @@ describe("channel storage and forum channels", () => {
 
     vi.mocked(console.log).mockClear();
     await channelContextList("defaults", {});
-    expect(vi.mocked(console.log).mock.calls[0]?.[0]).toBe(
-      "raw  channel note",
-    );
+    expect(vi.mocked(console.log).mock.calls[0]?.[0]).toBe("raw  channel note");
   });
 
   it("records turn_finished when a worker emits a terminal event", async () => {
@@ -481,6 +474,47 @@ describe("channel storage and forum channels", () => {
     );
   });
 
+  it.each(["done", "error"] as const)(
+    "keeps the turn active until %s is recorded",
+    async (kind) => {
+      await createChannel("recording-turn", { by: "main" });
+      const tracker = new TurnTracker();
+      const first = tracker.begin(2);
+      const append = channelEvents.appendEvent;
+      const observed: unknown[] = [];
+      vi.spyOn(channelEvents, "appendEvent").mockImplementation(
+        async (...args) => {
+          if (args[1].kind === "turn_finished")
+            observed.push(tracker.current());
+          return append(...args);
+        },
+      );
+      await applyParseResult(
+        "recording-turn",
+        "worker",
+        { events: [{ kind, payload: {} }] } as never,
+        {} as never,
+        { markTerminalEmitted: vi.fn() } as never,
+        tracker,
+      );
+      expect(observed).toEqual([first]);
+      expect(tracker.current()).toBeUndefined();
+    },
+  );
+
+  it("releases the inbox after a failed completion write", async () => {
+    const tracker = new TurnTracker();
+    tracker.begin(2);
+    await expect(
+      tracker.recordCompletion(async () => {
+        expect(tracker.recording).toBe(true);
+        throw new Error("write failed");
+      }),
+    ).rejects.toThrow("write failed");
+    expect(tracker.recording).toBe(false);
+    expect(tracker.current()).toBeUndefined();
+  });
+
   it("queues normal messages until the active turn finishes", async () => {
     await createChannel("queued-turns", { by: "main" });
     await channelSend("queued-turns", {
@@ -543,7 +577,10 @@ describe("channel storage and forum channels", () => {
     abort.abort();
     await watcher;
 
-    const events = await readChannelEvents("queued-turns", projectKey(projectDir));
+    const events = await readChannelEvents(
+      "queued-turns",
+      projectKey(projectDir),
+    );
     expect(events.slice(-3)).toMatchObject([
       { kind: "done", by: "worker" },
       { kind: "turn_finished", inputSeq: 2, turnId: "msg:2" },

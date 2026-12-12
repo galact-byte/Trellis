@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { channelProjectKey } from "@galact-byte/trellis-core/channel";
 import os from "node:os";
 import path from "node:path";
 
@@ -15,28 +16,7 @@ export function channelRoot(): string {
   return path.join(os.homedir(), ".trellis", "channels");
 }
 
-/**
- * Derive a per-project bucket name from an absolute cwd, mirroring
- * Claude Code's `~/.claude/projects/<sanitized-cwd>/` convention so
- * users who already work with that layout get a familiar mental model.
- *
- * The transform is irreversible (multiple cwds can collide if they
- * differ only in `/` vs `_` positions) but the collision risk in
- * practice is negligible — Claude Code accepts the same trade-off.
- */
-export function projectKey(cwd: string): string {
-  const abs = path.resolve(cwd);
-  // Match claude's rule: replace `/`, `_`, `\` with `-`. The leading
-  // `-` (from the leading `/` on POSIX paths) is kept so you can spot
-  // project buckets at a glance — they always start with `-`.
-  //
-  // We then sanitise any remaining non-portable bytes (spaces, CJK,
-  // `#`, `:` etc.) to `-` as well so the bucket dir name is portable
-  // and shell-safe. Modern fs APIs handle exotic chars, but anything
-  // that needs quoting in a path is a foot-gun across shells / CI.
-  const slashes = abs.replace(/[\\/_]/g, "-");
-  return slashes.replace(/[^A-Za-z0-9.-]/g, "-");
-}
+export const projectKey = channelProjectKey;
 
 /**
  * Project key for the current CLI invocation. Reads

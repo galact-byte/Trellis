@@ -577,6 +577,8 @@ export function recallMem(options: RecallMemOptions): RecallResult {
   const filter = resolveFilter({
     cwd: discovery.root,
     platform: options.platform,
+    since: options.since,
+    until: options.until,
     limit: WIDE_LIMIT,
   });
   const sessions = source === "docs" ? [] : listAll(filter, warnings);

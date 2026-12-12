@@ -3,6 +3,7 @@
 
 # Developer identity (local to each developer)
 .developer
+hooks.local.json
 
 # Current task pointer (local state)
 .current-task

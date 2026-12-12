@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { getAllAgents, getHooksConfig } from "../../src/templates/zcode/index.js";
+import {
+  getAllAgents,
+  getHooksConfig,
+} from "../../src/templates/zcode/index.js";
 
 const EXPECTED_AGENT_NAMES = [
   "trellis-check",
@@ -46,17 +49,13 @@ describe("zcode getHooksConfig", () => {
     expect(cfg.content).toContain("session-start.py");
     expect(cfg.content).toContain("inject-workflow-state.py");
     expect(cfg.content).toContain("inject-subagent-context.py");
-    // Uses {{PYTHON_CMD}} placeholder so init resolves host python.
-    expect(cfg.content).toContain("{{PYTHON_CMD}}");
+    expect(cfg.content).toContain(".trellis/scripts/python.cjs");
   });
 
   it("anchors hook commands to the ZCode project root", () => {
     const cfg = JSON.parse(getHooksConfig().content) as {
       hooks: {
-        events: Record<
-          string,
-          { hooks: { command: string }[] }[]
-        >;
+        events: Record<string, { hooks: { command: string }[] }[]>;
       };
     };
 
@@ -66,9 +65,9 @@ describe("zcode getHooksConfig", () => {
 
     expect(commands).toEqual(
       expect.arrayContaining([
-        '{{PYTHON_CMD}} "${ZCODE_PROJECT_DIR}/.zcode/hooks/session-start.py"',
-        '{{PYTHON_CMD}} "${ZCODE_PROJECT_DIR}/.zcode/hooks/inject-workflow-state.py"',
-        '{{PYTHON_CMD}} "${ZCODE_PROJECT_DIR}/.zcode/hooks/inject-subagent-context.py"',
+        'node "${ZCODE_PROJECT_DIR}/.trellis/scripts/python.cjs" "${ZCODE_PROJECT_DIR}/.zcode/hooks/session-start.py"',
+        'node "${ZCODE_PROJECT_DIR}/.trellis/scripts/python.cjs" "${ZCODE_PROJECT_DIR}/.zcode/hooks/inject-workflow-state.py"',
+        'node "${ZCODE_PROJECT_DIR}/.trellis/scripts/python.cjs" "${ZCODE_PROJECT_DIR}/.zcode/hooks/inject-subagent-context.py"',
       ]),
     );
     for (const command of commands) {

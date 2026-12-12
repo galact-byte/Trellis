@@ -5,6 +5,7 @@ import {
   collectPlatformTemplates,
   PLATFORM_IDS,
 } from "../../src/configurators/index.js";
+import { resolveWorkflowTemplate } from "../../src/utils/workflow-resolver.js";
 import type { AITool } from "../../src/types/ai-tools.js";
 import {
   scriptsInit,
@@ -131,15 +132,12 @@ describe("trellis template constants", () => {
     expect(workflowMdTemplate).toContain("#");
   });
 
-  it("marketplace native workflow mirror matches the bundled workflow", () => {
-    const repoRoot = fs.existsSync(path.join(process.cwd(), "marketplace"))
-      ? process.cwd()
-      : path.resolve(process.cwd(), "../..");
-    const marketplaceNative = fs.readFileSync(
-      path.join(repoRoot, "marketplace/workflows/native/workflow.md"),
-      "utf-8",
-    );
-    expect(marketplaceNative).toBe(workflowMdTemplate);
+  it("resolves native to the fork's bundled workflow even with an external source", async () => {
+    const native = await resolveWorkflowTemplate("native", { source: "invalid-source" });
+    const bundled = fs.readFileSync(new URL("../../src/templates/trellis/workflow.md", import.meta.url), "utf8");
+    expect(native.content).toBe(bundled);
+    expect(native.content).toContain("do not ask whether to create a Trellis task");
+    expect(native.content).toContain("Ask the user to review the plan before");
   });
 
   it("marketplace TDD workflow planning breadcrumbs include behavior gates", () => {

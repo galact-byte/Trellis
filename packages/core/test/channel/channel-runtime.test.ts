@@ -15,6 +15,7 @@ import {
   type WorkerRuntime,
   type WorkerState,
 } from "../../src/channel/index.js";
+import { channelProjectKey } from "../../src/channel/index.js";
 import { appendEvent } from "../../src/channel/internal/store/events.js";
 import { setupChannelTmp, type TmpEnv } from "./setup.js";
 
@@ -445,7 +446,7 @@ describe("watchChannels cross-channel fan-in", () => {
     await sendMessage({ channel: "a", by: "main", text: "from-a" });
     await sendMessage({ channel: "b", by: "main", text: "from-b" });
 
-    const projectKey = env.projectDir.replace(/[\\/_]/g, "-").replace(/[^A-Za-z0-9.-]/g, "-");
+    const projectKey = channelProjectKey(env.projectDir);
     const ac = new AbortController();
     const gen = watchChannels({
       scope: { projectKey },
@@ -464,7 +465,7 @@ describe("watchChannels cross-channel fan-in", () => {
 
   it("discovers channels created after the watcher starts", async () => {
     await createChannel({ channel: "a", by: "main" });
-    const projectKey = env.projectDir.replace(/[\\/_]/g, "-").replace(/[^A-Za-z0-9.-]/g, "-");
+    const projectKey = channelProjectKey(env.projectDir);
     const ac = new AbortController();
     const gen = watchChannels({
       scope: { projectKey },

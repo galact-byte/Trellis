@@ -20,6 +20,13 @@ afterEach(() => {
 });
 
 describe("resolveWorkflowTemplate(native)", () => {
+  it("does not bundle market content with native", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+    const { templates } = await listWorkflowTemplates();
+    expect(
+      templates.filter((t) => t.source === "bundled").map((t) => t.id),
+    ).toEqual(["native"]);
+  });
   it("returns the bundled native workflow content without network access", async () => {
     // No fetch stub installed — proves we never call the network for native.
     const resolved = await resolveWorkflowTemplate(NATIVE_WORKFLOW_ID);
@@ -85,9 +92,7 @@ describe("resolveWorkflowTemplate(marketplace)", () => {
     };
     vi.stubGlobal(
       "fetch",
-      vi.fn(
-        async () => new Response(JSON.stringify(index), { status: 200 }),
-      ),
+      vi.fn(async () => new Response(JSON.stringify(index), { status: 200 })),
     );
 
     await expect(resolveWorkflowTemplate("does-not-exist")).rejects.toThrow(
@@ -123,9 +128,7 @@ describe("resolveWorkflowTemplate(marketplace)", () => {
     };
     vi.stubGlobal(
       "fetch",
-      vi.fn(
-        async () => new Response(JSON.stringify(index), { status: 200 }),
-      ),
+      vi.fn(async () => new Response(JSON.stringify(index), { status: 200 })),
     );
 
     await expect(resolveWorkflowTemplate("broken")).rejects.toThrow(
@@ -147,9 +150,7 @@ describe("resolveWorkflowTemplate(marketplace)", () => {
     };
     vi.stubGlobal(
       "fetch",
-      vi.fn(
-        async () => new Response(JSON.stringify(index), { status: 200 }),
-      ),
+      vi.fn(async () => new Response(JSON.stringify(index), { status: 200 })),
     );
 
     await expect(resolveWorkflowTemplate("escape")).rejects.toThrow(
@@ -196,9 +197,7 @@ describe("listWorkflowTemplates", () => {
     };
     vi.stubGlobal(
       "fetch",
-      vi.fn(
-        async () => new Response(JSON.stringify(index), { status: 200 }),
-      ),
+      vi.fn(async () => new Response(JSON.stringify(index), { status: 200 })),
     );
 
     const { templates } = await listWorkflowTemplates();

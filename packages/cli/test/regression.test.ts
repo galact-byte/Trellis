@@ -12,7 +12,7 @@
  * 5. Platform Registry (beta.9, beta.13, beta.16)
  */
 
-import { execSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, execSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1234,7 +1234,10 @@ describe("regression: JSON read/write failure reporting", () => {
       ]).status,
     ).toBe(0);
     const name = `${datePrefix}-latin`;
-    fs.writeFileSync(taskJsonPath(name), Buffer.from([0x7b, 0x22, 0xff, 0x22, 0x7d]));
+    fs.writeFileSync(
+      taskJsonPath(name),
+      Buffer.from([0x7b, 0x22, 0xff, 0x22, 0x7d]),
+    );
 
     const r = runTask(["set-meta", name, "k", "v"]);
     expect(r.status).not.toBe(0);
@@ -2244,8 +2247,9 @@ describe("regression: shell to Python migration (beta.0)", () => {
     }
   });
 
-  it("[beta.0] all script keys end with .py", () => {
+  it("[beta.0] all scripts except the runtime launcher end with .py", () => {
     const scripts = getAllScripts();
+    expect(scripts.delete("python.cjs")).toBe(true);
     for (const [name] of scripts) {
       expect(name.endsWith(".py"), `${name} should end with .py`).toBe(true);
     }
@@ -3157,6 +3161,57 @@ describe("regression: current-task path normalization", () => {
     expect(context.current_task).toBe(`.trellis/tasks/${taskDir}`);
   });
 
+  it("[#511] creation preserves the active task until explicit start", () => {
+    writeTrellisScripts();
+    writeProjectFile(".trellis/workflow.md", "# Workflow\n");
+    const task = (...args: string[]) => {
+      const r = spawnSync(pythonCmd, [".trellis/scripts/task.py", ...args], {
+        cwd: tmpDir,
+        encoding: "utf8",
+        env: sessionEnv({ TRELLIS_CONTEXT_ID: "active-test" }),
+      });
+      expect(r.status, r.stderr).toBe(0);
+      return r.stdout;
+    };
+    for (const name of ["first", "second"])
+      task(
+        "create",
+        name,
+        "--description",
+        "test",
+        "--slug",
+        name,
+        "--assignee",
+        "dev",
+      );
+    expect(task("current")).toContain("-first");
+    task("start", "second", "--allow-empty-context");
+    expect(task("current")).toContain("-second");
+  });
+  it("[#549] distinguishes inherited Claude context and manual override", () => {
+    writeTrellisScripts();
+    const current = (id: string, thread = "inner") =>
+      spawnSync(
+        pythonCmd,
+        [
+          "-c",
+          "import sys;sys.path.insert(0,'.trellis/scripts');from common.active_task import resolve_context_key;print(resolve_context_key())",
+        ],
+        {
+          cwd: tmpDir,
+          encoding: "utf8",
+          env: sessionEnv({
+            TRELLIS_CONTEXT_ID: id,
+            TRELLIS_CLAUDE_CONTEXT: "claude_outer",
+            TRELLIS_CLAUDE_PARENT_THREAD: "parent",
+            CODEX_THREAD_ID: thread,
+          }),
+        },
+      ).stdout.trim();
+    expect(current("claude_outer")).toBe("codex_inner");
+    expect(current("claude_manual")).toBe("claude_manual");
+    expect(current("claude_outer", "parent")).toBe("claude_outer");
+  });
   it("[issue-397] task.py create stores the trimmed description and reports session activation", () => {
     writeTrellisScripts();
     writeProjectFile(
@@ -4011,9 +4066,9 @@ print(json.dumps({
     expect(fs.existsSync(path.join(sessionsDir, "dsh_inner-dsh.json"))).toBe(
       true,
     );
-    expect(fs.existsSync(path.join(sessionsDir, "codex_outer-codex.json"))).toBe(
-      false,
-    );
+    expect(
+      fs.existsSync(path.join(sessionsDir, "codex_outer-codex.json")),
+    ).toBe(false);
   });
 
   it("[session-current-task] managed DSH context outranks an inherited outer Trellis override", () => {
@@ -4035,9 +4090,9 @@ print(json.dumps({
 
     expect(output).toContain("Source: session:dsh_inner-session");
     const sessionsDir = path.join(tmpDir, ".trellis", ".runtime", "sessions");
-    expect(fs.existsSync(path.join(sessionsDir, "dsh_inner-session.json"))).toBe(
-      true,
-    );
+    expect(
+      fs.existsSync(path.join(sessionsDir, "dsh_inner-session.json")),
+    ).toBe(true);
     expect(
       fs.existsSync(path.join(sessionsDir, "claude_outer-session.json")),
     ).toBe(false);
@@ -4062,9 +4117,9 @@ print(json.dumps({
 
     expect(output).toContain("Source: session:dsh_inner-session");
     const sessionsDir = path.join(tmpDir, ".trellis", ".runtime", "sessions");
-    expect(fs.existsSync(path.join(sessionsDir, "dsh_inner-session.json"))).toBe(
-      true,
-    );
+    expect(
+      fs.existsSync(path.join(sessionsDir, "dsh_inner-session.json")),
+    ).toBe(true);
     expect(
       fs.existsSync(path.join(sessionsDir, "claude_outer-session.json")),
     ).toBe(false);
@@ -4758,6 +4813,9 @@ print(json.dumps({
 
     expect(fs.readFileSync(envFile, "utf-8")).toContain(
       "export TRELLIS_CONTEXT_ID=claude_bash-start-a",
+    );
+    expect(fs.readFileSync(envFile, "utf8")).toContain(
+      "export TRELLIS_CLAUDE_CONTEXT=claude_bash-start-a",
     );
   });
 
@@ -5594,8 +5652,7 @@ print(json.dumps({
       ),
     );
 
-    const unicodePrompt =
-      "检查测试质量。\n第二行 TOKEN_CODEBUDDY_HOOK_TEST";
+    const unicodePrompt = "检查测试质量。\n第二行 TOKEN_CODEBUDDY_HOOK_TEST";
     const hookOutput = runPython(
       path.join(".codebuddy", "hooks", "inject-subagent-context.py"),
       JSON.stringify({
@@ -6864,7 +6921,9 @@ print(json.dumps({
     };
     const context = parsed.hookSpecificOutput.additionalContext;
     expect(context).toContain("Task: issue-106 (task_error)");
-    expect(context).toContain("Repair the active task record before continuing.");
+    expect(context).toContain(
+      "Repair the active task record before continuing.",
+    );
     expect(context).not.toContain("Status: no_task");
   });
 
@@ -6908,7 +6967,9 @@ print(json.dumps({
     };
     const context = parsed.hookSpecificOutput.additionalContext;
     expect(context).toContain("Task: issue-106 (task_error)");
-    expect(context).toContain("Repair the active task record before continuing.");
+    expect(context).toContain(
+      "Repair the active task record before continuing.",
+    );
     expect(context).not.toContain("Status: no_task");
   });
 
@@ -7416,7 +7477,12 @@ print(len(entries))
         checkContent,
         "utf-8",
       );
-      const taskScriptPath = path.join(tmpDir, ".trellis", "scripts", "task.py");
+      const taskScriptPath = path.join(
+        tmpDir,
+        ".trellis",
+        "scripts",
+        "task.py",
+      );
       return spawnSync(
         pythonCmd,
         [taskScriptPath, "validate", ".trellis/tasks/issue-106"],
@@ -7427,26 +7493,27 @@ print(len(entries))
     it("rejects a placeholder-only implement.jsonl with file, line, and remediation", () => {
       const result = validateWith(placeholderRow, curatedRow);
       expect(result.status).toBe(1);
-      expect(result.stdout).toContain("implement.jsonl:1: Placeholder `_example` row");
       expect(result.stdout).toContain(
-        '{"file": "<path>", "reason": "<why>"}',
+        "implement.jsonl:1: Placeholder `_example` row",
       );
+      expect(result.stdout).toContain('{"file": "<path>", "reason": "<why>"}');
       expect(result.stdout).toContain("Validation failed (1 errors)");
     });
 
     it("rejects a placeholder row in check.jsonl too", () => {
       const result = validateWith(curatedRow, placeholderRow);
       expect(result.status).toBe(1);
-      expect(result.stdout).toContain("check.jsonl:1: Placeholder `_example` row");
+      expect(result.stdout).toContain(
+        "check.jsonl:1: Placeholder `_example` row",
+      );
     });
 
     it("rejects a placeholder row that sits alongside curated entries", () => {
-      const result = validateWith(
-        `${placeholderRow}${curatedRow}`,
-        curatedRow,
-      );
+      const result = validateWith(`${placeholderRow}${curatedRow}`, curatedRow);
       expect(result.status).toBe(1);
-      expect(result.stdout).toContain("implement.jsonl:1: Placeholder `_example` row");
+      expect(result.stdout).toContain(
+        "implement.jsonl:1: Placeholder `_example` row",
+      );
       expect(result.stdout).toContain("Validation failed (1 errors)");
     });
 
@@ -7470,7 +7537,12 @@ print(len(entries))
         '{"file":".trellis/spec/guides/index.md","reason":"guideline"}\n';
       fs.writeFileSync(path.join(taskDir, "implement.jsonl"), curated, "utf-8");
       fs.writeFileSync(path.join(taskDir, "check.jsonl"), curated, "utf-8");
-      const taskScriptPath = path.join(tmpDir, ".trellis", "scripts", "task.py");
+      const taskScriptPath = path.join(
+        tmpDir,
+        ".trellis",
+        "scripts",
+        "task.py",
+      );
       const result = spawnSync(
         pythonCmd,
         [taskScriptPath, "validate", ".trellis/tasks/issue-106"],
@@ -7489,7 +7561,10 @@ print(len(entries))
     it("reports a non-object row instead of crashing on it", () => {
       // Valid JSON, wrong shape — the row must be an error with a line
       // number, not an AttributeError traceback out of `data.get`.
-      const result = validateWith('"just a string"\n[1, 2]\nnull\n', curatedRow);
+      const result = validateWith(
+        '"just a string"\n[1, 2]\nnull\n',
+        curatedRow,
+      );
       expect(result.status).toBe(1);
       expect(result.stderr).not.toContain("Traceback");
       for (const line of [1, 2, 3]) {
@@ -7511,7 +7586,12 @@ print(len(entries))
         "utf-8",
       );
       fs.writeFileSync(path.join(taskDir, "check.jsonl"), "", "utf-8");
-      const taskScriptPath = path.join(tmpDir, ".trellis", "scripts", "task.py");
+      const taskScriptPath = path.join(
+        tmpDir,
+        ".trellis",
+        "scripts",
+        "task.py",
+      );
       const result = spawnSync(
         pythonCmd,
         [taskScriptPath, "list-context", ".trellis/tasks/issue-106"],
@@ -7543,7 +7623,12 @@ print(len(entries))
         "utf-8",
       );
       fs.writeFileSync(path.join(archivedDir, "check.jsonl"), "", "utf-8");
-      const taskScriptPath = path.join(tmpDir, ".trellis", "scripts", "task.py");
+      const taskScriptPath = path.join(
+        tmpDir,
+        ".trellis",
+        "scripts",
+        "task.py",
+      );
       const result = spawnSync(
         pythonCmd,
         [
@@ -7554,7 +7639,9 @@ print(len(entries))
         { cwd: tmpDir, encoding: "utf-8", env: sessionEnv() },
       );
       expect(result.status).toBe(1);
-      expect(result.stdout).toContain("implement.jsonl:1: Placeholder `_example` row");
+      expect(result.stdout).toContain(
+        "implement.jsonl:1: Placeholder `_example` row",
+      );
     });
   });
 
@@ -7562,10 +7649,17 @@ print(len(entries))
     const curatedRow =
       '{"file":".trellis/spec/guides/index.md","reason":"guideline"}\n';
 
-    function writeManifests(implement: string | null, check: string | null): void {
+    function writeManifests(
+      implement: string | null,
+      check: string | null,
+    ): void {
       const taskDir = path.join(tmpDir, ".trellis", "tasks", "issue-106");
       if (implement !== null) {
-        fs.writeFileSync(path.join(taskDir, "implement.jsonl"), implement, "utf-8");
+        fs.writeFileSync(
+          path.join(taskDir, "implement.jsonl"),
+          implement,
+          "utf-8",
+        );
       }
       if (check !== null) {
         fs.writeFileSync(path.join(taskDir, "check.jsonl"), check, "utf-8");
@@ -7573,7 +7667,12 @@ print(len(entries))
     }
 
     function runStart(...extra: string[]): ReturnType<typeof spawnSync> {
-      const taskScriptPath = path.join(tmpDir, ".trellis", "scripts", "task.py");
+      const taskScriptPath = path.join(
+        tmpDir,
+        ".trellis",
+        "scripts",
+        "task.py",
+      );
       return spawnSync(
         pythonCmd,
         [taskScriptPath, "start", ".trellis/tasks/issue-106", ...extra],
@@ -7956,7 +8055,7 @@ print(len(entries))
       "result = {'M': mod._strip_breadcrumb_tag_blocks(matched), 'X': mod._strip_breadcrumb_tag_blocks(mismatched), 'N': mod._strip_breadcrumb_tag_blocks(nested_orphan)}",
       "print(json.dumps(result))",
     ].join("; ");
-    const output = execSync(`${pythonCmd} -c ${JSON.stringify(probe)}`, {
+    const output = execFileSync(pythonCmd, ["-c", probe], {
       cwd: tmpDir,
       encoding: "utf-8",
     });
@@ -9150,7 +9249,11 @@ print(len(entries))
     setupTaskRepo();
     initTaskGitRepo("main");
     execSync("git checkout -q -b feature/record-me", { cwd: tmpDir });
-    patchIssue106Task({ status: "planning", branch: null, base_branch: "main" });
+    patchIssue106Task({
+      status: "planning",
+      branch: null,
+      base_branch: "main",
+    });
 
     const taskScriptPath = path.join(tmpDir, ".trellis", "scripts", "task.py");
     const result = spawnSync(
@@ -9199,7 +9302,11 @@ print(len(entries))
     setupTaskRepo();
     initTaskGitRepo("main");
     execSync("git checkout -q --detach", { cwd: tmpDir });
-    patchIssue106Task({ status: "planning", branch: null, base_branch: "main" });
+    patchIssue106Task({
+      status: "planning",
+      branch: null,
+      base_branch: "main",
+    });
 
     const taskScriptPath = path.join(tmpDir, ".trellis", "scripts", "task.py");
     const result = spawnSync(
@@ -10386,7 +10493,9 @@ describe("regression: parse_simple_yaml Python execution (0.3.8)", () => {
       "nested: [a, [b]]\nkeep: ok\n",
     );
     expect(result).toEqual({ keep: "ok" });
-    expect(stderr).toContain("nested or invalid flow sequences are not supported");
+    expect(stderr).toContain(
+      "nested or invalid flow sequences are not supported",
+    );
   });
 
   it("quoted values that look like YAML constructs stay untouched", () => {
@@ -11944,11 +12053,9 @@ describe("regression: safe auto-commit when .trellis/ is gitignored (0.5.10 → 
     expect(log.trim().split("\n").length).toBe(1);
   });
 
-  it("[session_auto_commit] string variants resolve to false", () => {
-    // The helper must accept lowercase / uppercase / synonym forms.
-    // Spot-check `FALSE` (uppercase) and `no` here; `0` and `off` follow
-    // the same code path (the lowercase set in get_session_auto_commit).
-    for (const variant of ["FALSE", "no", "off", "0"]) {
+  it.each(["FALSE", "no", "off", "0"])(
+    "[session_auto_commit] %s resolves to false",
+    (variant) => {
       setupRepo({ gitignoreTrellis: false });
       writeConfigYaml(`session_auto_commit: ${variant}\n`);
 
@@ -11957,15 +12064,8 @@ describe("regression: safe auto-commit when .trellis/ is gitignored (0.5.10 → 
         stderr.includes("session_auto_commit: false"),
         `variant=${variant}`,
       ).toBe(true);
-
-      // Reset for next iteration.
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-safe-commit-"));
-      execSync("git init -q -b main", { cwd: tmpDir });
-      execSync('git config user.email "test@trellis.local"', { cwd: tmpDir });
-      execSync('git config user.name "Trellis Test"', { cwd: tmpDir });
-    }
-  });
+    },
+  );
 
   it("[session_auto_commit] invalid value falls back to true with stderr warn", () => {
     setupRepo({ gitignoreTrellis: false });
@@ -12214,7 +12314,9 @@ print(json.dumps({
     // Says what is left to do, so neither a user nor an agent reading the
     // log has to guess.
     expect(stderr).toContain("only the commit is pending");
-    expect(stderr).toContain(`git commit -m "chore(task): archive ${taskName}"`);
+    expect(stderr).toContain(
+      `git commit -m "chore(task): archive ${taskName}"`,
+    );
     expect(stderr).toContain("Archive moved on disk");
 
     // Consistent state: the move completed, nothing is half-moved.
@@ -12418,7 +12520,9 @@ describe("regression: task.py rename rewrites every reference in one pass", () =
 
   /** Every `<file>:<line>` under .trellis/tasks/ that still names `taskName`. */
   function scanForName(taskName: string): string[] {
-    const pattern = new RegExp(`(?<![0-9A-Za-z_-])${taskName}(?![0-9A-Za-z_-])`);
+    const pattern = new RegExp(
+      `(?<![0-9A-Za-z_-])${taskName}(?![0-9A-Za-z_-])`,
+    );
     const hits: string[] = [];
     const walk = (dir: string): void => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -12622,9 +12726,9 @@ describe("regression: task.py rename rewrites every reference in one pass", () =
     expect(r.status, r.stderr).toBe(0);
 
     const renamed = `${datePrefix}-renamed`;
-    expect(
-      JSON.parse(fs.readFileSync(sessionFile, "utf-8")).current_task,
-    ).toBe(`.trellis/tasks/${renamed}`);
+    expect(JSON.parse(fs.readFileSync(sessionFile, "utf-8")).current_task).toBe(
+      `.trellis/tasks/${renamed}`,
+    );
     // A session on a different task is left exactly as it was.
     expect(
       JSON.parse(fs.readFileSync(bystanderFile, "utf-8")).current_task,

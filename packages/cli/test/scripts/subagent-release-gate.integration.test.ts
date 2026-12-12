@@ -14,6 +14,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { refusals, reviewRequest } from "../dispatch-cases.js";
 import os from "node:os";
 import path from "node:path";
 
@@ -53,192 +54,246 @@ interface HookResult {
   json: Record<string, unknown> | null;
 }
 
-describe.skipIf(!hasPython())("inject-subagent-context.py: sub-agent release gate", () => {
-  let repo: string;
-  let taskDir: string;
+describe.skipIf(!hasPython())(
+  "inject-subagent-context.py: sub-agent release gate",
+  () => {
+    let repo: string;
+    let taskDir: string;
 
-  function writeTranscript(lines: unknown[]): string {
-    const file = path.join(repo, "transcript.jsonl");
-    fs.writeFileSync(
-      file,
-      lines.map((l) => JSON.stringify(l)).join("\n") + "\n",
-      "utf-8",
-    );
-    return file;
-  }
+    function writeTranscript(lines: unknown[]): string {
+      const file = path.join(repo, "transcript.jsonl");
+      fs.writeFileSync(
+        file,
+        lines.map((l) => JSON.stringify(l)).join("\n") + "\n",
+        "utf-8",
+      );
+      return file;
+    }
 
-  function userLine(text: string): unknown {
-    return { type: "user", message: { role: "user", content: text } };
-  }
+    function userLine(text: string): unknown {
+      return { type: "user", message: { role: "user", content: text } };
+    }
 
-  function runHook(
-    toolInput: Record<string, unknown>,
-    opts: {
-      transcript?: string;
-      env?: Record<string, string>;
-      extra?: Record<string, unknown>;
-    } = {},
-  ): HookResult {
-    const payload = {
-      session_id: "s-1",
-      hook_event_name: "PreToolUse",
-      cwd: repo,
-      tool_name: "Agent",
-      tool_input: toolInput,
-      ...(opts.transcript ? { transcript_path: opts.transcript } : {}),
-      ...(opts.extra ?? {}),
-    };
-    const r = spawnSync("python3", [HOOK_PATH], {
-      cwd: repo,
-      input: JSON.stringify(payload),
-      encoding: "utf-8",
-      env: hostEnv(opts.env ?? { CLAUDE_PROJECT_DIR: repo }),
+    function runHook(
+      toolInput: Record<string, unknown>,
+      opts: {
+        transcript?: string;
+        env?: Record<string, string>;
+        extra?: Record<string, unknown>;
+      } = {},
+    ): HookResult {
+      const payload = {
+        session_id: "s-1",
+        hook_event_name: "PreToolUse",
+        cwd: repo,
+        tool_name: "Agent",
+        tool_input: toolInput,
+        ...(opts.transcript ? { transcript_path: opts.transcript } : {}),
+        ...(opts.extra ?? {}),
+      };
+      const r = spawnSync("python3", [HOOK_PATH], {
+        cwd: repo,
+        input: JSON.stringify(payload),
+        encoding: "utf-8",
+        env: hostEnv(opts.env ?? { CLAUDE_PROJECT_DIR: repo }),
+      });
+      let json: Record<string, unknown> | null = null;
+      if (r.stdout.trim())
+        json = JSON.parse(r.stdout) as Record<string, unknown>;
+      return { status: r.status, stdout: r.stdout, json };
+    }
+
+    function decision(r: HookResult): string | undefined {
+      const out = r.json?.hookSpecificOutput as
+        | { permissionDecision?: string }
+        | undefined;
+      return out?.permissionDecision;
+    }
+
+    function reason(r: HookResult): string {
+      const out = r.json?.hookSpecificOutput as
+        | { permissionDecisionReason?: string }
+        | undefined;
+      return out?.permissionDecisionReason ?? "";
+    }
+
+    beforeEach(() => {
+      repo = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-gate-"));
+      spawnSync("git", ["init", "-q", repo], { encoding: "utf-8" });
+      const trellis = path.join(repo, ".trellis");
+      taskDir = path.join(trellis, "tasks", TASK);
+      fs.mkdirSync(taskDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(taskDir, "task.json"),
+        JSON.stringify({
+          id: TASK,
+          name: TASK,
+          title: TASK,
+          status: "in_progress",
+          meta: {},
+          children: [],
+        }) + "\n",
+      );
+      fs.writeFileSync(path.join(taskDir, "prd.md"), "GATE PRD\n");
+      fs.cpSync(TEMPLATE_SCRIPTS, path.join(trellis, "scripts"), {
+        recursive: true,
+      });
+      fs.writeFileSync(path.join(trellis, ".developer"), "name=tester\n");
+      const start = spawnSync(
+        "python3",
+        [path.join(".trellis", "scripts", "task.py"), "start", TASK],
+        { cwd: repo, encoding: "utf-8", env: hostEnv({}) },
+      );
+      expect(start.status, start.stderr).toBe(0);
     });
-    let json: Record<string, unknown> | null = null;
-    if (r.stdout.trim()) json = JSON.parse(r.stdout) as Record<string, unknown>;
-    return { status: r.status, stdout: r.stdout, json };
-  }
 
-  function decision(r: HookResult): string | undefined {
-    const out = r.json?.hookSpecificOutput as
-      | { permissionDecision?: string }
-      | undefined;
-    return out?.permissionDecision;
-  }
-
-  function reason(r: HookResult): string {
-    const out = r.json?.hookSpecificOutput as
-      | { permissionDecisionReason?: string }
-      | undefined;
-    return out?.permissionDecisionReason ?? "";
-  }
-
-  beforeEach(() => {
-    repo = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-gate-"));
-    spawnSync("git", ["init", "-q", repo], { encoding: "utf-8" });
-    const trellis = path.join(repo, ".trellis");
-    taskDir = path.join(trellis, "tasks", TASK);
-    fs.mkdirSync(taskDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(taskDir, "task.json"),
-      JSON.stringify({
-        id: TASK,
-        name: TASK,
-        title: TASK,
-        status: "in_progress",
-        meta: {},
-        children: [],
-      }) + "\n",
-    );
-    fs.writeFileSync(path.join(taskDir, "prd.md"), "GATE PRD\n");
-    fs.cpSync(TEMPLATE_SCRIPTS, path.join(trellis, "scripts"), {
-      recursive: true,
+    afterEach(() => {
+      fs.rmSync(repo, { recursive: true, force: true });
     });
-    fs.writeFileSync(path.join(trellis, ".developer"), "name=tester\n");
-    const start = spawnSync(
-      "python3",
-      [path.join(".trellis", "scripts", "task.py"), "start", TASK],
-      { cwd: repo, encoding: "utf-8", env: hostEnv({}) },
-    );
-    expect(start.status, start.stderr).toBe(0);
-  });
 
-  afterEach(() => {
-    fs.rmSync(repo, { recursive: true, force: true });
-  });
+    it("denies an unreleased dispatch and asks for a labelled self-check", () => {
+      const r = runHook(
+        { subagent_type: "trellis-implement", prompt: "Implement it" },
+        { transcript: writeTranscript([userLine("继续实现这个功能")]) },
+      );
+      expect(r.status).toBe(0);
+      expect(decision(r)).toBe("deny");
+      expect(reason(r)).toContain("自检");
+      expect(r.stdout).not.toContain("GATE PRD");
+    });
 
-  it("denies an unreleased dispatch and asks for a labelled self-check", () => {
-    const r = runHook(
-      { subagent_type: "trellis-implement", prompt: "Implement it" },
-      { transcript: writeTranscript([userLine("继续实现这个功能")]) },
-    );
-    expect(r.status).toBe(0);
-    expect(decision(r)).toBe("deny");
-    expect(reason(r)).toContain("自检");
-    expect(r.stdout).not.toContain("GATE PRD");
-  });
+    it("releases a check on a task that has design.md", () => {
+      fs.writeFileSync(path.join(taskDir, "design.md"), "GATE DESIGN\n");
+      const r = runHook({ subagent_type: "trellis-check", prompt: "Check it" });
+      expect(decision(r)).toBe("allow");
+      expect(r.stdout).toContain("GATE PRD");
+    });
 
-  it("releases a check on a task that has design.md", () => {
-    fs.writeFileSync(path.join(taskDir, "design.md"), "GATE DESIGN\n");
-    const r = runHook({ subagent_type: "trellis-check", prompt: "Check it" });
-    expect(decision(r)).toBe("allow");
-    expect(r.stdout).toContain("GATE PRD");
-  });
+    it("requires affirmative intent and prioritizes refusal over design", () => {
+      const check = (text: string) =>
+        decision(
+          runHook(
+            { subagent_type: "trellis-check", prompt: "Check it" },
+            { transcript: writeTranscript([userLine(text)]) },
+          ),
+        );
+      for (const text of refusals) expect.soft(check(text), text).toBe("deny");
+      expect.soft(check(reviewRequest)).toBe("allow");
+      expect.soft(check("为什么又派了子代理？")).toBe("deny");
+      expect.soft(check("不需要独立检查")).toBe("deny");
+      expect.soft(check("使用子代理有什么问题？")).toBe("deny");
+      expect.soft(check("请独立审查这次改动")).toBe("allow");
+      fs.writeFileSync(path.join(taskDir, "design.md"), "# Design");
+      expect.soft(check("不要派发子代理")).toBe("deny");
+    });
 
-  it("denies a check when the task has no design.md", () => {
-    const r = runHook({ subagent_type: "trellis-check", prompt: "Check it" });
-    expect(decision(r)).toBe("deny");
-  });
+    it("limits automatic checks across processes and honors inline before user intent", () => {
+      const file = path.join(taskDir, "task.json");
+      const task = JSON.parse(fs.readFileSync(file, "utf8"));
+      const check = (text: string) =>
+        decision(
+          runHook(
+            { subagent_type: "trellis-check", prompt: "Check" },
+            { transcript: writeTranscript([userLine(text)]) },
+          ),
+        );
+      fs.writeFileSync(path.join(taskDir, "design.md"), "# Design");
+      fs.writeFileSync(file, JSON.stringify({ ...task, status: "planning" }));
+      expect.soft(check("继续")).toBe("deny");
+      fs.writeFileSync(file, JSON.stringify(task));
+      expect.soft(check("继续")).toBe("allow");
+      expect.soft(check("继续")).toBe("deny");
+      expect.soft(check("请独立审查")).toBe("allow");
+      fs.writeFileSync(
+        path.join(repo, ".trellis", "config.yaml"),
+        "dispatch_mode: inline\n",
+      );
+      expect.soft(check("请独立审查")).toBe("deny");
+    });
 
-  it("releases when the user's latest message asks for a sub-agent", () => {
-    const transcript = writeTranscript([
-      userLine("先看看代码"),
-      { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "好的" }] } },
-      userLine("这次用子代理去实现吧"),
-      {
-        type: "user",
-        message: {
-          role: "user",
-          content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }],
+    it("denies a check when the task has no design.md", () => {
+      const r = runHook({ subagent_type: "trellis-check", prompt: "Check it" });
+      expect(decision(r)).toBe("deny");
+    });
+
+    it("releases when the user's latest message asks for a sub-agent", () => {
+      const transcript = writeTranscript([
+        userLine("先看看代码"),
+        {
+          type: "assistant",
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: "好的" }],
+          },
         },
-      },
-    ]);
-    const r = runHook(
-      { subagent_type: "trellis-implement", prompt: "Implement it" },
-      { transcript },
-    );
-    expect(decision(r)).toBe("allow");
-    expect(r.stdout).toContain("GATE PRD");
-  });
-
-  it("reads the request from text blocks and ignores an earlier request", () => {
-    const transcript = writeTranscript([
-      userLine("用子代理实现"),
-      {
-        type: "user",
-        message: {
-          role: "user",
-          content: [{ type: "text", text: "不要用子代理，直接改" }],
+        userLine("这次用子代理去实现吧"),
+        {
+          type: "user",
+          message: {
+            role: "user",
+            content: [
+              { type: "tool_result", tool_use_id: "t1", content: "ok" },
+            ],
+          },
         },
-      },
-    ]);
-    const r = runHook(
-      { subagent_type: "trellis-implement", prompt: "Implement it" },
-      { transcript },
-    );
-    expect(decision(r)).toBe("deny");
-  });
-
-  it("gates a dispatch when no task is active", () => {
-    fs.rmSync(path.join(repo, ".trellis", ".runtime"), {
-      recursive: true,
-      force: true,
+      ]);
+      const r = runHook(
+        { subagent_type: "trellis-implement", prompt: "Implement it" },
+        { transcript },
+      );
+      expect(decision(r)).toBe("allow");
+      expect(r.stdout).toContain("GATE PRD");
     });
-    const denied = runHook(
-      { subagent_type: "trellis-implement", prompt: "Implement it" },
-      { transcript: writeTranscript([userLine("改一下这个函数")]) },
-    );
-    expect(decision(denied)).toBe("deny");
 
-    const requested = runHook(
-      { subagent_type: "trellis-implement", prompt: "Implement it" },
-      { transcript: writeTranscript([userLine("派子代理去改")]) },
-    );
-    expect(decision(requested)).toBeUndefined();
-    expect(requested.status).toBe(0);
-  });
+    it("reads the request from text blocks and ignores an earlier request", () => {
+      const transcript = writeTranscript([
+        userLine("用子代理实现"),
+        {
+          type: "user",
+          message: {
+            role: "user",
+            content: [{ type: "text", text: "不要用子代理，直接改" }],
+          },
+        },
+      ]);
+      const r = runHook(
+        { subagent_type: "trellis-implement", prompt: "Implement it" },
+        { transcript },
+      );
+      expect(decision(r)).toBe("deny");
+    });
 
-  it("leaves other hosts and nested sub-agent calls to the existing behaviour", () => {
-    const cursor = runHook(
-      { subagent_type: "trellis-implement", prompt: "Implement it" },
-      { env: { CURSOR_PROJECT_DIR: repo }, extra: { cursor_version: "1.0" } },
-    );
-    expect(cursor.json?.permission).toBe("allow");
+    it("gates a dispatch when no task is active", () => {
+      fs.rmSync(path.join(repo, ".trellis", ".runtime"), {
+        recursive: true,
+        force: true,
+      });
+      const denied = runHook(
+        { subagent_type: "trellis-implement", prompt: "Implement it" },
+        { transcript: writeTranscript([userLine("改一下这个函数")]) },
+      );
+      expect(decision(denied)).toBe("deny");
 
-    const nested = runHook(
-      { subagent_type: "trellis-implement", prompt: "Implement it" },
-      { extra: { agent_id: "a-1", agent_type: "trellis-implement" } },
-    );
-    expect(decision(nested)).toBe("allow");
-  });
-});
+      const requested = runHook(
+        { subagent_type: "trellis-implement", prompt: "Implement it" },
+        { transcript: writeTranscript([userLine("派子代理去改")]) },
+      );
+      expect(decision(requested)).toBeUndefined();
+      expect(requested.status).toBe(0);
+    });
+
+    it("leaves other hosts and nested sub-agent calls to the existing behaviour", () => {
+      const cursor = runHook(
+        { subagent_type: "trellis-implement", prompt: "Implement it" },
+        { env: { CURSOR_PROJECT_DIR: repo }, extra: { cursor_version: "1.0" } },
+      );
+      expect(cursor.json?.permission).toBe("allow");
+
+      const nested = runHook(
+        { subagent_type: "trellis-implement", prompt: "Implement it" },
+        { extra: { agent_id: "a-1", agent_type: "trellis-implement" } },
+      );
+      expect(decision(nested)).toBe("allow");
+    });
+  },
+);

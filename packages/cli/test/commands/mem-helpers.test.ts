@@ -7,7 +7,7 @@
  * and terminal formatting.
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import * as nodePath from "node:path";
 
 import {
@@ -60,6 +60,24 @@ describe("parseArgv", () => {
 // =============================================================================
 
 describe("buildFilter", () => {
+  it("rejects impossible or missing dates without normalizing overflow", () => {
+    const exit = vi.spyOn(process, "exit").mockImplementation(() => {
+      throw new Error("invalid date");
+    });
+    try {
+      for (const flag of ["since", "until"]) {
+        for (const value of ["2026-02-31", "2025-02-29", true])
+          expect
+            .soft(() => buildFilter({ [flag]: value }))
+            .toThrow("invalid date");
+      }
+      expect(buildFilter({ since: "2024-02-29" }).since).toEqual(
+        new Date("2024-02-29"),
+      );
+    } finally {
+      exit.mockRestore();
+    }
+  });
   it("defaults platform to 'all' and limit to 50, scoping to cwd", () => {
     const f = buildFilter({});
     expect(f.platform).toBe("all");

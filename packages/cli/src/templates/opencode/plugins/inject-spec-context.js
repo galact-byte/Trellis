@@ -12,7 +12,7 @@ import { existsSync } from "fs";
 import { join } from "path";
 import { debugLog } from "../lib/trellis-context.js";
 
-const PYTHON_CMD = process.platform === "win32" ? "python" : "python3";
+
 
 function runSpecHook(directory, payload) {
   const hookPath = join(
@@ -24,7 +24,7 @@ function runSpecHook(directory, payload) {
   if (!existsSync(hookPath)) return null;
 
   try {
-    const stdout = execFileSync(PYTHON_CMD, [hookPath], {
+    const stdout = execFileSync('node', [join(directory, '.trellis/scripts/python.cjs'), hookPath], {
       cwd: directory,
       encoding: "utf-8",
       input: JSON.stringify(payload),

@@ -93,10 +93,15 @@ export async function runInboxWatcher(args: InboxWatcherArgs): Promise<void> {
       }
     }
 
-    if (!isInterrupt) {
-      await waitForActiveTurnToFinish(args.turnTracker, signal);
-      if (signal.aborted) return;
+    // Interrupts can preempt execution, but not a terminal event being recorded.
+    while (
+      !signal.aborted &&
+      (args.turnTracker?.recording ||
+        (!isInterrupt && args.turnTracker?.current()))
+    ) {
+      await sleep(25);
     }
+    if (signal.aborted) return;
 
     if (isInterrupt) {
       const aborted = args.turnTracker?.abortCurrent();
@@ -195,13 +200,4 @@ function writeInboxCursor(
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
-}
-
-async function waitForActiveTurnToFinish(
-  turnTracker: TurnTracker | undefined,
-  signal: AbortSignal,
-): Promise<void> {
-  while (turnTracker?.current() && !signal.aborted) {
-    await sleep(25);
-  }
 }

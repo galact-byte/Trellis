@@ -13,6 +13,7 @@
  */
 
 import fs from "node:fs";
+import { ensureMarket, localTemplates } from "./local-templates.js";
 import os from "node:os";
 import path from "node:path";
 
@@ -99,6 +100,16 @@ function nativeListingEntry(): WorkflowTemplateListing {
   };
 }
 
+function cachedWorkflows(): WorkflowTemplateListing[] {
+  return localTemplates("workflow").map(({ id, name, dir }) => ({
+    id,
+    name,
+    type: "workflow",
+    path: dir,
+    source: "marketplace",
+  }));
+}
+
 function nativeResolvedEntry(): ResolvedWorkflowTemplate {
   return {
     ...nativeListingEntry(),
@@ -161,7 +172,10 @@ export async function listWorkflowTemplates(
   templates: WorkflowTemplateListing[];
   errorMessage?: string;
 }> {
-  const result: WorkflowTemplateListing[] = [nativeListingEntry()];
+  const result: WorkflowTemplateListing[] = [
+    nativeListingEntry(),
+    ...(!options.source ? cachedWorkflows() : []),
+  ];
 
   let registry: RegistrySource | undefined;
   let indexUrl = TEMPLATE_INDEX_URL;
@@ -177,7 +191,7 @@ export async function listWorkflowTemplates(
 
   for (const t of fetched.templates) {
     if (t.type !== "workflow") continue;
-    if (t.id === NATIVE_WORKFLOW_ID) continue;
+    if (result.some((entry) => entry.id === t.id)) continue;
     result.push({
       id: t.id,
       type: "workflow",
@@ -206,6 +220,15 @@ export async function resolveWorkflowTemplate(
 ): Promise<ResolvedWorkflowTemplate> {
   if (id === NATIVE_WORKFLOW_ID) {
     return nativeResolvedEntry();
+  }
+  if (!options.source && /^(market|local)-/.test(id)) {
+    if (id.startsWith("market-")) ensureMarket();
+    const entry = cachedWorkflows().find((t) => t.id === id);
+    if (!entry)
+      throw new WorkflowResolveError(
+        `找不到工作流 ${id}，请用 trellis templates 检查来源。`,
+      );
+    return { ...entry, content: fs.readFileSync(entry.path, "utf8") };
   }
 
   let registry: RegistrySource | undefined;

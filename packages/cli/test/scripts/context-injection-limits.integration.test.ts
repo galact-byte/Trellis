@@ -84,7 +84,7 @@ ${code}
   if (r.status !== 0) {
     throw new Error(`probe failed (rc=${r.status}): ${r.stderr}`);
   }
-  return r.stdout;
+  return r.stdout.replaceAll("\r\n", "\n");
 }
 
 function runConfigProbe(tmp: string, code: string): string {
@@ -105,11 +105,11 @@ ${code}
   if (r.status !== 0) {
     throw new Error(`probe failed (rc=${r.status}): ${r.stderr}`);
   }
-  return r.stdout;
+  return r.stdout.replaceAll("\r\n", "\n");
 }
 
-function makeTask(tmp: string, dirName: string): string {
-  const taskDir = path.join(tmp, ".trellis", "tasks", dirName);
+function makeTask(tmp: string, dirName: string, parent = ""): string {
+  const taskDir = path.join(tmp, ".trellis", "tasks", parent, dirName);
   fs.mkdirSync(taskDir, { recursive: true });
   fs.writeFileSync(
     path.join(taskDir, "task.json"),
@@ -121,18 +121,7 @@ function makeTask(tmp: string, dirName: string): string {
 }
 
 function makeArchivedTask(tmp: string, dirName: string): string {
-  const activeTaskDir = makeTask(tmp, dirName);
-  const archivedTaskDir = path.join(
-    tmp,
-    ".trellis",
-    "tasks",
-    "archive",
-    "2026-08",
-    dirName,
-  );
-  fs.mkdirSync(path.dirname(archivedTaskDir), { recursive: true });
-  fs.renameSync(activeTaskDir, archivedTaskDir);
-  return archivedTaskDir;
+  return makeTask(tmp, dirName, path.join("archive", "2026-08"));
 }
 
 function runTaskValidate(

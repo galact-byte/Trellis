@@ -67,6 +67,11 @@ function setupSpecHookFixture(): string {
   const dir = mkdtempSync(join(tmpdir(), "trellis-opencode-spec-"));
   const hooksDir = join(dir, ".opencode", "hooks");
   mkdirSync(hooksDir, { recursive: true });
+  mkdirSync(join(dir, ".trellis/scripts"), { recursive: true });
+  writeFileSync(
+    join(dir, ".trellis/scripts/python.cjs"),
+    readFileSync("src/templates/trellis/scripts/python.cjs"),
+  );
   writeFileSync(
     join(hooksDir, "inject-spec-context.py"),
     [
@@ -395,7 +400,9 @@ describe("opencode session-start history detection", () => {
     expect(laterMessages[0].parts).toBe(originalFirstParts);
     expect(originalLaterParts).toHaveLength(1);
     expect(laterMessages[2].parts[0].text).toMatch(/^<session-context>/);
-    expect(laterMessages[2].parts[0].text).not.toContain("<first-reply-notice>");
+    expect(laterMessages[2].parts[0].text).not.toContain(
+      "<first-reply-notice>",
+    );
     expect(laterMessages[2].parts[1]).toEqual(originalLaterParts[0]);
   });
 
@@ -734,17 +741,17 @@ describe("opencode persisted synthetic context parts", () => {
         );
       }
 
-      expect(parts.map(part => part.text)).toEqual([
+      expect(parts.map((part) => part.text)).toEqual([
         "session context",
         "workflow context",
         "ordinary user prompt",
       ]);
-      expect(parts.map(part => part.id)).toEqual(
+      expect(parts.map((part) => part.id)).toEqual(
         [...parts]
           .sort((left, right) =>
             left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
           )
-          .map(part => part.id),
+          .map((part) => part.id),
       );
       expect(parts[0].id).not.toBe(parts[1].id);
       expect(parts[2]).toEqual(ordinary);
@@ -768,9 +775,7 @@ describe("opencode persisted synthetic context parts", () => {
         "000000000001",
       ),
     ];
-    const unsupportedIdentityBefore = structuredClone(
-      unsupportedIdentityParts,
-    );
+    const unsupportedIdentityBefore = structuredClone(unsupportedIdentityParts);
     expect(() =>
       insertSyntheticTextPart(
         unsupportedIdentityParts,
@@ -785,11 +790,7 @@ describe("opencode persisted synthetic context parts", () => {
     ];
     const missingIdentityBefore = structuredClone(missingIdentityParts);
     expect(() =>
-      insertSyntheticTextPart(
-        missingIdentityParts,
-        "context",
-        "sessionStart",
-      ),
+      insertSyntheticTextPart(missingIdentityParts, "context", "sessionStart"),
     ).toThrow("no ordinary OpenCode part with a persisted identity");
     expect(missingIdentityParts).toEqual(missingIdentityBefore);
 
@@ -1174,8 +1175,10 @@ describe("opencode messages.transform injection (issue #553)", () => {
 
   function ephemeralTexts(message: TransformMessage): string[] {
     return message.parts
-      .filter(part => part.synthetic === true && typeof part.text === "string")
-      .map(part => part.text as string);
+      .filter(
+        (part) => part.synthetic === true && typeof part.text === "string",
+      )
+      .map((part) => part.text as string);
   }
 
   it("injects both plugins onto the latest user message without mutating history", async () => {
@@ -1217,10 +1220,10 @@ describe("opencode messages.transform injection (issue #553)", () => {
       expect(originalLatestParts).toEqual([ordinary]);
       expect(messages[2]).not.toBe(latest);
       const texts = ephemeralTexts(messages[2]);
-      expect(texts.some(text => text.startsWith("<session-context>"))).toBe(
+      expect(texts.some((text) => text.startsWith("<session-context>"))).toBe(
         true,
       );
-      expect(texts.some(text => text.startsWith("<workflow-state>"))).toBe(
+      expect(texts.some((text) => text.startsWith("<workflow-state>"))).toBe(
         true,
       );
       expect(messages[2].parts.at(-1)).toEqual(ordinary);
@@ -1249,8 +1252,12 @@ describe("opencode messages.transform injection (issue #553)", () => {
 
     expect(originalParts).toEqual([attachment]);
     const texts = ephemeralTexts(messages[0]);
-    expect(texts.some(text => text.startsWith("<session-context>"))).toBe(true);
-    expect(texts.some(text => text.startsWith("<workflow-state>"))).toBe(true);
+    expect(texts.some((text) => text.startsWith("<session-context>"))).toBe(
+      true,
+    );
+    expect(texts.some((text) => text.startsWith("<workflow-state>"))).toBe(
+      true,
+    );
     expect(messages[0].parts.at(-1)).toEqual(attachment);
   });
 
@@ -1267,7 +1274,10 @@ describe("opencode messages.transform injection (issue #553)", () => {
     await workflowHooks[MESSAGES_TRANSFORM_HOOK]({}, { messages });
     expect(originalParts).toEqual([{ type: "text", text: "original" }]);
     expect(ephemeralTexts(messages[0]).length).toBe(2);
-    expect(messages[0].parts.at(-1)).toEqual({ type: "text", text: "original" });
+    expect(messages[0].parts.at(-1)).toEqual({
+      type: "text",
+      text: "original",
+    });
   });
 
   it("checks the skip keyword only in ordinary user text", async () => {
@@ -1286,9 +1296,11 @@ describe("opencode messages.transform injection (issue #553)", () => {
     };
     const messages = [latest];
     await hooks[MESSAGES_TRANSFORM_HOOK]({}, { messages });
-    expect(ephemeralTexts(messages[0]).some(text =>
-      text.startsWith("<workflow-state>"),
-    )).toBe(true);
+    expect(
+      ephemeralTexts(messages[0]).some((text) =>
+        text.startsWith("<workflow-state>"),
+      ),
+    ).toBe(true);
     expect(messages[0].parts.at(-1)).toEqual(ordinary);
   });
 

@@ -84,6 +84,32 @@ describe.skipIf(!hasPython())("task.py list tree view (#402)", () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
+  it("keeps matching children when filtering out their parent (#631)", () => {
+    makeTask(tmp, "parent", {
+      children: ["child"],
+      status: "in_progress",
+      assignee: "other",
+    });
+    makeTask(tmp, "child", { parent: "parent" });
+    fs.writeFileSync(path.join(tmp, ".trellis/.developer"), "name=tester\n");
+    for (const args of [["--status", "planning"], ["--mine"]])
+      expect.soft(runTask(tmp, "list", ...args).stdout).toContain("child/");
+  });
+  it("refuses to unlink a different parent (#632)", () => {
+    makeTask(tmp, "wrong");
+    makeTask(tmp, "parent", { children: ["child"] });
+    makeTask(tmp, "child", { parent: "parent" });
+    const r = runTask(tmp, "remove-subtask", "wrong", "child");
+    expect.soft(r.status).not.toBe(0);
+    expect(
+      JSON.parse(
+        fs.readFileSync(
+          path.join(tmp, ".trellis/tasks/child/task.json"),
+          "utf8",
+        ),
+      ).parent,
+    ).toBe("parent");
+  });
   it("indents children under their parent", () => {
     makeTask(tmp, "07-01-parent-task", {
       status: "in_progress",

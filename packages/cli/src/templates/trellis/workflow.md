@@ -43,7 +43,7 @@ Every task has its own directory under `.trellis/tasks/{MM-DD-name}/` holding `t
 
 ```bash
 # Task lifecycle
-python3 ./.trellis/scripts/task.py create "<title>" [--slug <name>] [--parent <dir>]
+python3 ./.trellis/scripts/task.py create "<title>" --description "<deliverable>" [--slug <name>] [--parent <dir>]
 python3 ./.trellis/scripts/task.py start <name>          # set active task (session-scoped when available)
 python3 ./.trellis/scripts/task.py current --source      # show active task and source
 python3 ./.trellis/scripts/task.py finish                # clear active task (triggers after_finish hooks)
@@ -75,7 +75,7 @@ python3 ./.trellis/scripts/task.py create-pr [name] [--dry-run]
 
 > Run `python3 ./.trellis/scripts/task.py --help` to see the authoritative, up-to-date list.
 
-**Current-task mechanism**: `task.py create` creates the task directory and (when session identity is available) auto-sets the per-session active-task pointer so the planning breadcrumb fires immediately. `task.py start` writes the same pointer (idempotent if already set) and flips `task.json.status` from `planning` to `in_progress`. State is stored under `.trellis/.runtime/sessions/`. If no context key is available from hook input, `TRELLIS_CONTEXT_ID`, or a platform-native session environment variable, there is no active task and `task.py start` fails with a session identity hint. `task.py finish` deletes the current session file (status unchanged). `task.py archive <task>` writes `status=completed`, moves the directory to `archive/`, and deletes any runtime session files that still point at the archived task.
+**Current-task mechanism**: `task.py create` creates the task directory and activates it only when the session has no live task. Creating another task preserves the current pointer; use `task.py start <name>` to switch deliberately. `task.py start` writes the same pointer (idempotent if already set) and flips `task.json.status` from `planning` to `in_progress`. State is stored under `.trellis/.runtime/sessions/`. If no context key is available from hook input, `TRELLIS_CONTEXT_ID`, or a platform-native session environment variable, there is no active task and `task.py start` fails with a session identity hint. `task.py finish` deletes the current session file (status unchanged). `task.py archive <task>` writes `status=completed`, moves the directory to `archive/`, and deletes any runtime session files that still point at the archived task.
 
 ### Workspace System
 
@@ -218,10 +218,10 @@ Inline mode: skip jsonl curation; Phase 2 reads artifacts/specs via `trellis-bef
      commit, including Phase 3.3 spec update and Phase 3.4 commit. -->
 
 [workflow-state:in_progress]
-Tools: `trellis-implement` / `trellis-research` name sub-agent roles dispatched through your platform's sub-agent mechanism, not skills the main session loads itself (on Claude Code: use the Task/Agent tool, never the Skill tool). `trellis-update-spec` is a skill. `trellis-check` exists as both; prefer the Agent/role form when verifying after code changes.
+Tools: `trellis-implement` / `trellis-research` name sub-agent roles dispatched through your platform's sub-agent mechanism, not skills the main session loads itself (on Claude Code: use the Task/Agent tool, never the Skill tool). `trellis-update-spec` is a skill. `trellis-check` exists as both; use the skill in the main session unless the dispatch rules below allow an independent check.
 On DeepSeek Harness, role instructions ship as collision-free `trellis-agent-implement` / `trellis-agent-check` / `trellis-agent-research` skills under `.dsh/skills/`. The main session must not load them itself: tell the child to load the matching role skill exactly once. If `trellis_wait` is available, use the default background mode, do independent work, then call `trellis_wait` once per dependent child id and consume each native settlement notice before entering the dependent gate. If it is unavailable, dispatch every child with `run_in_background: false` from the outset. Do not poll, sleep, or start a background child without an event-driven wait path.
 Flow: implement -> `trellis-check` -> `trellis-update-spec` -> commit (Phase 3.4) -> `/trellis:finish-work`.
-Main-session default: implement and check in the main session. Dispatch a sub-agent only for (1) `trellis-check` on a task that has `design.md`, (2) two or more independent subtasks run in parallel, or (3) a request in the user's latest message; Pi, Oh My Pi and Claude Code refuse other dispatches. When no check sub-agent is released or available, review the changes yourself and label the result 「自检」. Set a released sub-agent's reasoning effort by difficulty. Sub-agent self-exemption: if already running as `trellis-implement`, do NOT spawn another `trellis-implement` or `trellis-check`; if already running as `trellis-check`, do NOT spawn another `trellis-check` or `trellis-implement`. Dispatch is main session only.
+Main-session default: implement and check in the main session. Dispatch a sub-agent only for (1) one final `trellis-check` on a task that has `design.md` and is in_progress, (2) two or more independent subtasks that can run without each other's results, or (3) an explicit request in the user's latest message. Never dispatch against a user's refusal or in inline mode; Pi, Oh My Pi and Claude Code refuse other dispatches. When no check sub-agent is released or available, review the changes yourself and label the result 「自检」. Set a released sub-agent's reasoning effort by difficulty. Sub-agent self-exemption: if already running as `trellis-implement`, do NOT spawn another `trellis-implement` or `trellis-check`; if already running as `trellis-check`, do NOT spawn another `trellis-check` or `trellis-implement`. Dispatch is main session only.
 Dispatch prompt starts with `Active task: <task path from task.py current>`. Read context: jsonl entries -> `prd.md` -> `design.md if present` -> `implement.md if present`.
 [/workflow-state:in_progress]
 
@@ -298,7 +298,7 @@ Goal: classify the request, create a task when one is needed, and produce the pl
 Create the task directory as soon as triage says the request needs one; do not ask for permission first. The command sets status to `planning`, writes `task.json`, creates a default `prd.md`, and auto-targets the new task when session identity is available:
 
 ```bash
-python3 ./.trellis/scripts/task.py create "<task title>" --slug <name>
+python3 ./.trellis/scripts/task.py create "<task title>" --description "<deliverable>" --slug <name>
 ```
 
 `--slug` is the human-readable name only. Do **not** include the `MM-DD-` date prefix; `task.py create` adds that prefix automatically.
@@ -338,7 +338,7 @@ Use a parent task when one user request contains several independently verifiabl
 
 Use child tasks for deliverables that can be planned, implemented, checked, and archived independently. Parent/child structure is not a dependency system: if one child must wait for another, write that ordering in the child `prd.md` / `implement.md` and keep each child's acceptance criteria testable.
 
-Create new children with `task.py create "<title>" --slug <name> --parent <parent-dir>`. Link existing tasks with `task.py add-subtask <parent> <child>`, and unlink mistakes with `task.py remove-subtask <parent> <child>`.
+Create new children with `task.py create "<title>" --description "<child deliverable>" --slug <name> --parent <parent-dir>`. Link existing tasks with `task.py add-subtask <parent> <child>`, and unlink mistakes with `task.py remove-subtask <parent> <child>`.
 
 Start the child task that owns the next deliverable. Do not start the parent unless the parent itself has direct implementation work.
 
@@ -468,7 +468,7 @@ Goal: turn reviewed planning artifacts into code that passes quality checks.
 
 #### 2.1 Implement `[required · repeatable]`
 
-**Sub-agent release rule**: implement in the main session by default. Dispatch a sub-agent only for (1) `trellis-check` on a task that has `design.md`, (2) two or more independent subtasks run in parallel, or (3) a request in the user's latest message. Pi and Oh My Pi enforce all three at the tool layer; Claude Code enforces (1) and (3), so a parallel batch there needs the user's request; other platforms rely on this rule. Set a released sub-agent's reasoning effort by difficulty: low for lookups and mechanical edits, medium for ordinary implementation, high for design-level checks.
+**Sub-agent release rule**: implement in the main session by default. Dispatch a sub-agent only for (1) one final `trellis-check` on a task that has `design.md` and is in_progress, (2) two or more independent subtasks run in parallel, or (3) an explicit request in the user's latest message. Never dispatch in inline mode or against the user's refusal. Pi and Oh My Pi enforce all three at the tool layer; Claude Code enforces (1) and (3), so a parallel batch there needs the user's request; other platforms rely on this rule. Set a released sub-agent's reasoning effort by difficulty: low for lookups and mechanical edits, medium for ordinary implementation, high for design-level checks.
 
 In the main session: load the `trellis-before-dev` skill, read `{TASK_DIR}/prd.md`, then `design.md` if present, then `implement.md` if present, consult `{TASK_DIR}/research/`, implement per the reviewed artifacts, and run project lint and type-check.
 

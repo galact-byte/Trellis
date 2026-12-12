@@ -201,15 +201,16 @@ export async function applyParseResult(
     if (ev.kind === "done" || ev.kind === "error") {
       shutdown.markTerminalEmitted();
     }
-    await appendEvent(channelName, {
-      kind: ev.kind,
-      by: workerName,
-      ...(ev.payload ?? {}),
-    });
-    if (ev.kind === "done" || ev.kind === "error") {
-      const turn = turnTracker?.finish();
-      if (turn) {
-        const outcome: TurnOutcome = ev.kind === "done" ? "done" : "error";
+    const append = (): ReturnType<typeof appendEvent> =>
+      appendEvent(channelName, {
+        kind: ev.kind,
+        by: workerName,
+        ...(ev.payload ?? {}),
+      });
+    if ((ev.kind === "done" || ev.kind === "error") && turnTracker?.current()) {
+      const outcome: TurnOutcome = ev.kind;
+      await turnTracker.recordCompletion(async (turn) => {
+        await append();
         await appendEvent(channelName, {
           kind: "turn_finished",
           by: workerName,
@@ -218,7 +219,9 @@ export async function applyParseResult(
           turnId: turn.turnId,
           outcome,
         });
-      }
+      });
+    } else {
+      await append();
     }
   }
   if (result.side) {

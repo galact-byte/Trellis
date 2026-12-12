@@ -542,7 +542,7 @@ export function stageAblationTransaction(
       verifyBackupEntry(tempPaths.transactionDir, entry);
     }
     writeState(tempPaths, state);
-    fs.renameSync(tempPaths.transactionDir, paths.transactionDir);
+    publishDirectory(tempPaths.transactionDir, paths.transactionDir);
   } catch (error) {
     removeExternalTransactionDir(tempPaths.transactionDir);
     throw error;
@@ -696,6 +696,27 @@ export function collectRestoreConflicts(
     });
   }
   return conflicts;
+}
+
+// Windows may briefly keep a newly populated directory open after verification.
+function publishDirectory(source: string, destination: string): void {
+  for (let delay = 20; ; delay *= 2) {
+    try {
+      fs.renameSync(source, destination);
+      return;
+    } catch (error) {
+      if (
+        process.platform !== "win32" ||
+        delay > 160 ||
+        !["EPERM", "EBUSY"].includes(
+          (error as NodeJS.ErrnoException).code ?? "",
+        )
+      )
+        throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
+      if (fs.lstatSync(destination, { throwIfNoEntry: false })) throw error;
+    }
+  }
 }
 
 function restoreEntry(
@@ -864,7 +885,7 @@ function restoreEntry(
       }
     }
     if (!verifyExpectedState) removePath(destination);
-    fs.renameSync(tempPath, destination);
+    publishDirectory(tempPath, destination);
   } catch (error) {
     removePath(tempPath);
     if (verifyExpectedState) {

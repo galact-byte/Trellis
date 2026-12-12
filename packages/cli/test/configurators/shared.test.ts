@@ -128,7 +128,7 @@ describe("replacePythonCommandLiterals", () => {
       "#!/usr/bin/env python3",
       "# comment about python",
       'exec python "$0" "$@"',
-      "python ./.trellis/scripts/task.py",
+      "node .trellis/scripts/python.cjs ./.trellis/scripts/task.py",
     ].join("\n");
     expect(replacePythonCommandLiterals(input)).toBe(expected);
   });
@@ -245,9 +245,8 @@ describe("resolvePlaceholders", () => {
         "{{PYTHON_CMD}} ./.trellis/scripts/task.py and {{CMD_REF:start}}",
         claudeCtx,
       );
-      const py = process.platform === "win32" ? "python" : "python3";
       expect(result).toBe(
-        `${py} ./.trellis/scripts/task.py and /trellis:start`,
+        "node .trellis/scripts/python.cjs ./.trellis/scripts/task.py and /trellis:start",
       );
     });
   });
@@ -407,9 +406,8 @@ describe("resolvePlaceholders", () => {
     it("works alongside {{PYTHON_CMD}} in a realistic init-context invocation", () => {
       const input =
         '{{PYTHON_CMD}} ./.trellis/scripts/task.py init-context "$TASK_DIR" <type> --platform {{CLI_FLAG}}';
-      const py = process.platform === "win32" ? "python" : "python3";
       expect(resolvePlaceholders(input, codexCtx)).toBe(
-        `${py} ./.trellis/scripts/task.py init-context "$TASK_DIR" <type> --platform codex`,
+        'node .trellis/scripts/python.cjs ./.trellis/scripts/task.py init-context "$TASK_DIR" <type> --platform codex',
       );
     });
   });

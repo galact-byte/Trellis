@@ -399,6 +399,28 @@ describe("ablation-store", () => {
     verifyRestoredState(transaction);
   });
 
+  it.runIf(process.platform === "win32")(
+    "publishes staged and restored directories after a transient Windows sharing failure",
+    () => {
+      const rename = fs.renameSync.bind(fs);
+      const blocked = new Set<string>();
+      vi.spyOn(fs, "renameSync").mockImplementation((source, destination) => {
+        const name = String(source);
+        if (fs.statSync(source).isDirectory() && !blocked.has(name)) {
+          blocked.add(name);
+          throw Object.assign(new Error("directory busy"), { code: "EPERM" });
+        }
+        rename(source, destination);
+      });
+      const transaction = stage();
+      removeManagedState();
+      transitionAblationState(transaction, "applied");
+      restoreAblationTransaction(transaction);
+      expect(blocked.size).toBeGreaterThanOrEqual(2);
+      verifyRestoredState(transaction);
+    },
+  );
+
   it("cleans a prepared directory after an injected atomic publish failure", () => {
     const transaction = stage();
     removeManagedState();

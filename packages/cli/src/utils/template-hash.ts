@@ -394,6 +394,8 @@ export function initializeHashes(
   // data-loss bug this contract addresses.
   const files = collectFiles(cwd, ".trellis");
   for (const relativePath of files) {
+    // Adding a platform must not turn local edits into upstream baselines.
+    if (merge && !trackedPaths?.has(relativePath)) continue;
     const fullPath = path.join(cwd, relativePath);
     try {
       const content = fs.readFileSync(fullPath, "utf-8");

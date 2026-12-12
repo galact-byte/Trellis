@@ -8,7 +8,7 @@ import {
 } from "../templates/claude/index.js";
 import { toPosix } from "../utils/posix.js";
 import {
-  resolvePlaceholders,
+  resolveProjectHooks,
   resolveCommands,
   resolveSkills,
   resolveBundledSkills,
@@ -87,7 +87,7 @@ function walkClaudeTemplateDir(): Map<string, string> {
         // downstream. Always POSIX, regardless of host OS.
         files.set(
           toPosix(path.join(".claude", relEntry)),
-          entry === "settings.json" ? resolvePlaceholders(content) : content,
+          entry === "settings.json" ? resolveProjectHooks(content) : content,
         );
       }
     }
@@ -147,7 +147,7 @@ export async function configureClaude(
     const settings = getSettingsTemplate();
     files.set(
       `.claude/${settings.targetPath}`,
-      resolvePlaceholders(injectStatusLine(settings.content)),
+      resolveProjectHooks(injectStatusLine(settings.content)),
     );
     files.set(".claude/hooks/statusline.py", getStatuslineHook());
   }

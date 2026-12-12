@@ -1,4 +1,5 @@
 // Public channel API surface.
+export { projectKey as channelProjectKey } from "./internal/store/paths.js";
 
 export type {
   ChannelScope,

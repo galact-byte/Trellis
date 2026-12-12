@@ -61,6 +61,51 @@ import { execSync } from "node:child_process";
 const noop = () => {};
 
 describe("init() integration", () => {
+  function seedMarket(id: string) {
+    vi.spyOn(os, "homedir").mockReturnValue(tmpDir);
+    const cache = path.join(tmpDir, ".trellis", "market");
+    const root = path.join(cache, "snapshot-abcdef");
+    const dir = path.join(root, "specs", id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(cache, "current"), "snapshot-abcdef");
+    fs.writeFileSync(
+      path.join(root, "index.json"),
+      JSON.stringify({
+        templates: [{ id, type: "spec", name: id, path: `specs/${id}` }],
+      }),
+    );
+    fs.writeFileSync(path.join(dir, "index.md"), "验证");
+    fs.writeFileSync(path.join(dir, "checks.md"), id);
+  }
+  it("leaves the entire spec tree intact when skipping a local template", async () => {
+    seedMarket("python-cli");
+    const spec = path.join(tmpDir, PATHS.SPEC);
+    fs.mkdirSync(spec, { recursive: true });
+    fs.writeFileSync(path.join(spec, "index.md"), "existing");
+    await init({ yes: true, pi: true, template: "market:python-cli" });
+    expect(fs.readdirSync(spec)).toEqual(["index.md"]);
+    expect(fs.readFileSync(path.join(spec, "index.md"), "utf8")).toBe(
+      "existing",
+    );
+  });
+
+  it.each([
+    "python-cli",
+    "python-gui",
+    "typescript-node",
+    "rust-tauri",
+    "dotnet",
+    "game-localization",
+    "polyglot",
+  ])("installs market:%s without network", async (id) => {
+    seedMarket(id);
+    await init({ yes: true, pi: true, template: `market:${id}` });
+    const spec = path.join(tmpDir, PATHS.SPEC);
+    expect(fs.readFileSync(path.join(spec, "index.md"), "utf8")).toContain(
+      "验证",
+    );
+    expect(fs.existsSync(path.join(spec, "checks.md"))).toBe(true);
+  });
   let tmpDir: string;
 
   beforeEach(() => {
@@ -1040,12 +1085,18 @@ describe("init() integration", () => {
       path.join(tmpDir, ".claude", "settings.json"),
       "utf-8",
     );
-    expect(settings).toContain(
-      `"${expectedPythonCmd} .claude/hooks/session-start.py"`,
-    );
+    const command = JSON.parse(settings).hooks.SessionStart[0].hooks[0].command;
+    expect(command.startsWith("node -e ")).toBe(true);
+    expect(
+      fs.readFileSync(path.join(tmpDir, ".trellis/workflow.md"), "utf8"),
+    ).toContain("node .trellis/scripts/python.cjs ./.trellis/scripts/task.py");
+    expect(
+      fs.existsSync(path.join(tmpDir, ".trellis/scripts/python.cjs")),
+    ).toBe(true);
+    expect(command.endsWith(" .claude/hooks/session-start.py")).toBe(true);
     expect(console.log).toHaveBeenCalledWith(
       expect.stringContaining(
-        `Trellis rendered Python commands as "${expectedPythonCmd}" in generated hooks, settings, and help text`,
+        `Trellis verified "${expectedPythonCmd}" for initialization; managed script commands use node .trellis/scripts/python.cjs at runtime`,
       ),
     );
   });
@@ -1141,7 +1192,9 @@ describe("init() integration", () => {
     const prd = fs.readFileSync(path.join(taskDir, "prd.md"), "utf-8");
     expect(prd).toContain("trellis-spec-bootstrap");
     expect(prd).toContain("paths:");
-    expect(prd).toContain("- [ ] Declare `paths:` frontmatter on every spec file");
+    expect(prd).toContain(
+      "- [ ] Declare `paths:` frontmatter on every spec file",
+    );
     expect(prd).not.toContain("spec/backend");
     expect(prd).not.toContain("spec/frontend");
     expect(prd).not.toContain("Fill backend guidelines");

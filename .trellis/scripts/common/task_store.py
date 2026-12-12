@@ -672,7 +672,7 @@ def cmd_create(args: argparse.Namespace) -> int:
         )
     else:
         try:
-            from .active_task import resolve_context_key, set_active_task
+            from .active_task import resolve_active_task, resolve_context_key, set_active_task
         except Exception as exc:
             print(
                 colored(f"Warning: session activation unavailable (import failed: {exc})", Colors.YELLOW),
@@ -681,6 +681,11 @@ def cmd_create(args: argparse.Namespace) -> int:
         else:
             try:
                 context_key = resolve_context_key()
+                if context_key:
+                    current = resolve_active_task(repo_root)
+                    if current.task_path and not current.stale:
+                        print(f"Keeping current task: {current.task_path}. Switch with task.py start {dir_name}", file=sys.stderr)
+                        context_key = None
             except Exception as exc:
                 print(
                     colored(f"Warning: session activation failed (context resolution: {exc})", Colors.YELLOW),
@@ -1472,7 +1477,7 @@ def cmd_archive(args: argparse.Namespace) -> int:
 
         # Auto-commit unless --no-commit
         if not getattr(args, "no_commit", False):
-            if not _auto_commit_archive(dir_name, repo_root, modified_children):
+            if not _auto_commit_archive(dir_name, repo_root, archive_dest, modified_children):
                 print(
                     colored(
                         "Archive moved on disk, but git auto-commit did not complete. "
@@ -1497,6 +1502,7 @@ def cmd_archive(args: argparse.Namespace) -> int:
 def _auto_commit_archive(
     task_name: str,
     repo_root: Path,
+    archive_dest: Path,
     modified_children: list[str] | None = None,
 ) -> bool:
     """Stage Trellis-owned task paths and commit after archive.
@@ -1530,7 +1536,8 @@ def _auto_commit_archive(
     source_was_tracked = rc == 0 and bool(tracked_out.strip())
 
     paths = safe_archive_paths_to_add(
-        repo_root, task_name=task_name, modified_children=modified_children
+        repo_root, task_name=task_name, modified_children=modified_children,
+        archive_dest=archive_dest,
     )
     if not paths:
         print("[OK] No task changes to commit.", file=sys.stderr)
@@ -1762,6 +1769,10 @@ def cmd_remove_subtask(args: argparse.Namespace) -> int:
     child_data, child_reason = read_json_checked(child_json_path)
     if child_data is None:
         _report_read_failure(child_json_path, child_reason)
+        return 1
+
+    if child_data.get("parent") and child_data["parent"] != parent_dir.name:
+        print("Error: child belongs to a different parent", file=sys.stderr)
         return 1
 
     # Remove child from parent's children list

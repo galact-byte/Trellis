@@ -1,5 +1,36 @@
 # 更新日志
 
+## 0.9.0（2026-12-13）
+
+### 从模板开始新项目
+
+用 `trellis templates` 浏览[模板市场](https://github.com/galact-byte/trellis-templates)。首批提供 14 套项目规范，涵盖 Python、TypeScript、Rust、.NET、游戏测试和文档自动化等场景。规范和工作流可以分开选。例如，为 Pi 项目安装 Python 命令行工具规范并启用测试驱动开发：
+
+```bash
+trellis init --pi -t market:python-cli --workflow market-tdd
+```
+
+首次访问默认市场需要 Git 和网络。下载后可离线使用，运行 `trellis templates --refresh` 刷新缓存。刷新不会改写已有项目。团队也可以用 `trellis templates --add <目录>` 登记本地模板库，原有的上游模板 ID 和 `--registry` 仍然可用。
+
+### 任务与会话
+
+- 新建任务不再抢占正在进行的任务。原来依赖创建后自动切换的脚本，需要显式调用 `task.py start`。归档提交不再夹带无关的暂存文件。
+- 修复从 Claude 启动 Codex 时可能误用外层任务的问题。Pi 子代理报错或中断时会返回失败原因，避免把事件流当成完成结果。
+- `trellis mem recall` 现在会按 `--since` 和 `--until` 筛选记录，并拒绝不存在的日期。
+- 修复频道中上一轮结束记录可能晚于下一轮开始记录写入的问题，避免查看历史时出现错序。
+- 修复部分项目路径导致的频道目录重名。旧目录不会自动迁移，无法确认归属时请核对原目录。
+
+### 升级已有项目
+
+```bash
+npm install -g @galact-byte/trellis@0.9.0
+trellis update
+```
+
+在每个项目根目录分别执行 `trellis update`，检查变更后再合并自定义配置。新生成的命令会在运行时查找 Python 3.9 及以上版本，更新时请一并保留启动脚本和引用它的配置。修复了 Claude Code、Codex 从子目录启动时找不到钩子，以及部分宿主不关闭输入流时钩子等待不退出的问题。
+
+[完整变更](https://github.com/galact-byte/Trellis/compare/v0.8.0...v0.9.0)
+
 ## 0.8.0（2026-12-11）
 
 `@galact-byte/trellis` 的首个版本，基于 Trellis 0.6.17 及其 0.7.0-beta.4 测试线修改。命令名仍是 `trellis`。

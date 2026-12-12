@@ -82,16 +82,9 @@ export function buildFilter(flags: Argv["flags"]): MemFilter {
     die(`unknown platform: ${platformRaw}`);
   const platform = platformRaw as MemSourceFilter;
 
-  const sinceRaw = flags.since;
-  const since = typeof sinceRaw === "string" ? new Date(sinceRaw) : undefined;
-  if (since && Number.isNaN(+since)) die(`bad --since: ${String(sinceRaw)}`);
-
-  const untilRaw = flags.until;
-  const until =
-    typeof untilRaw === "string"
-      ? new Date(`${untilRaw}T23:59:59.999Z`)
-      : undefined;
-  if (until && Number.isNaN(+until)) die(`bad --until: ${String(untilRaw)}`);
+  const since = parseDay(flags.since, "since");
+  const until = parseDay(flags.until, "until");
+  if (since && until && since > until) die("--since must not follow --until");
 
   const cwd = flags.global
     ? undefined
@@ -100,6 +93,15 @@ export function buildFilter(flags: Argv["flags"]): MemFilter {
   const limit = parseOptionalNumberFlag(flags.limit, "--limit", 50);
 
   return { platform, since, until, cwd, limit };
+}
+
+function parseDay(raw: unknown, flag: "since" | "until"): Date | undefined {
+  if (raw === undefined) return undefined;
+  const day = new Date(`${String(raw)}T00:00:00.000Z`);
+  if (Number.isNaN(+day) || day.toISOString().slice(0, 10) !== raw)
+    die(`bad --${flag}: ${String(raw)} (expected YYYY-MM-DD)`);
+  if (flag === "until") day.setUTCHours(23, 59, 59, 999);
+  return day;
 }
 
 function parseOptionalNumberFlag(
@@ -317,7 +319,7 @@ function cmdRecall(argv: Argv): void {
     "--max-chars",
     3000,
   );
-  const platform = buildFilter(argv.flags).platform;
+  const { platform, since, until } = buildFilter(argv.flags);
   const source = argv.flags.source ?? "docs";
   if (source !== "docs" && source !== "history" && source !== "all")
     die("--source expects docs, history, or all");
@@ -330,6 +332,8 @@ function cmdRecall(argv: Argv): void {
     limit,
     maxChars: Math.max(0, maxChars - 128),
     platform,
+    since,
+    until,
   });
   printMemoryResult(result, result.hits, maxChars, (value) => {
     if (argv.flags.json) return JSON.stringify(value);

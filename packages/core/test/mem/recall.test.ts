@@ -103,7 +103,10 @@ describe("JSONL recall integrity", () => {
     expect(list).not.toHaveBeenCalled();
 
     write("docs/oversized.md", "x".repeat(1_000_001));
-    const history = recallMem({ cwd: root, query: "parcel totals", source: "history" });
+    const since = new Date("2025-01-01");
+    const until = new Date("2026-01-01");
+    const history = recallMem({ cwd: root, query: "parcel totals", source: "history", since, until });
+    expect(list.mock.calls[0][0]).toMatchObject({ since, until });
     expect(history).toMatchObject({ incomplete: false, truncated: false });
     expect(history.warnings.map(w => [w.code, w.kind])).toEqual([
       ["codex-compaction-assistant-dropped", "history-gap"],

@@ -145,7 +145,11 @@ ${code}
 `;
   fs.writeFileSync(probePath, script, "utf-8");
   const r = spawnSync("python3", [probePath], { cwd: tmp, encoding: "utf-8" });
-  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+  return {
+    status: r.status,
+    stdout: r.stdout.replaceAll("\r\n", "\n"),
+    stderr: r.stderr,
+  };
 }
 
 /** R7: import the pure decision module directly (sibling of runSpecProbe).
@@ -185,7 +189,11 @@ ${code}
 `;
   fs.writeFileSync(probePath, script, "utf-8");
   const r = spawnSync("python3", [probePath], { cwd: tmp, encoding: "utf-8" });
-  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+  return {
+    status: r.status,
+    stdout: r.stdout.replaceAll("\r\n", "\n"),
+    stderr: r.stderr,
+  };
 }
 
 /** Evaluate glob→path pairs through glob_to_regex; returns "1"/"0" per pair. */
@@ -350,7 +358,11 @@ function runGetContext(
     [path.join(tmp, ".trellis", "scripts", "get_context.py"), ...args],
     { cwd: tmp, encoding: "utf-8" },
   );
-  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+  return {
+    status: r.status,
+    stdout: r.stdout.replaceAll("\r\n", "\n"),
+    stderr: r.stderr,
+  };
 }
 
 describe.skipIf(!hasPython())("spec injection (path-scoped on-demand)", () => {
@@ -1933,7 +1945,11 @@ print(f"v={rec['v']} version={STATE_VERSION} reset={rec['reset']}")
         fs.writeFileSync(victim, '{"v":2,"spec":"x"}\n', "utf-8");
         const aged = new Date(Date.now() - 72 * 3600 * 1000);
         fs.utimesSync(victim, aged, aged);
-        fs.symlinkSync(outside, path.join(base, "0123456789abcdef"), "dir");
+        fs.symlinkSync(
+          outside,
+          path.join(base, "0123456789abcdef"),
+          process.platform === "win32" ? "junction" : "dir",
+        );
 
         // A same-depth directory with a foreign name is skipped by the name
         // gate even though its shard would otherwise qualify.

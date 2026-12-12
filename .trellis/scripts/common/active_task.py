@@ -547,6 +547,12 @@ def resolve_context_key(
 
         override = _string_value(os.environ.get("TRELLIS_CONTEXT_ID"))
         if override:
+            # Only disregard a known automatically exported identity. A thread
+            # already present when Claude started belongs to an outer host.
+            thread = _string_value(os.environ.get("CODEX_THREAD_ID"))
+            if (override == os.environ.get("TRELLIS_CLAUDE_CONTEXT") and thread
+                    and thread != os.environ.get("TRELLIS_CLAUDE_PARENT_THREAD")):
+                return _context_key("codex", "session", thread)
             return _sanitize_key(override) or _hash_value(override)
 
     data = _as_dict(platform_input)

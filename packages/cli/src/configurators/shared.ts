@@ -77,6 +77,10 @@ export function getPythonCommandForPlatform(
  */
 export function replacePythonCommandLiterals(content: string): string {
   const target = getPythonCommandForPlatform();
+  content = content.replace(
+    /\b(?:py -3|python3?) (?=(?:\.\/)?(?:\.trellis\/scripts\/|\.[\w-]+\/(?:copilot\/)?hooks\/)[\w/-]+\.py\b)/g,
+    "node .trellis/scripts/python.cjs ",
+  );
   if (target === "python3") return content;
   return content
     .split("\n")
@@ -103,6 +107,18 @@ export function replacePythonCommandLiterals(content: string): string {
  * Supported conditional flags: AGENT_CAPABLE, HAS_HOOKS
  */
 // Pre-compiled regexes for placeholder resolution
+// Hosts run hooks from the session cwd. Keep the manifest path last for uninstall.
+export function resolveProjectHooks(content: string): string {
+  const runner =
+    "const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])";
+  return resolvePlaceholders(
+    content.replace(
+      /\{\{PYTHON_CMD\}\} (?:-X utf8 )?(\.(?:codex|claude)\/hooks\/(?:inject-[\w-]+|session-start)\.py)"/g,
+      `node -e \\"${runner}\\" $1"`,
+    ),
+  );
+}
+
 const RE_PYTHON_CMD = /\{\{PYTHON_CMD\}\}/g;
 const RE_CMD_REF = /\{\{CMD_REF:([\w][\w-]*)\}\}/g;
 const RE_EXECUTOR_AI = /\{\{EXECUTOR_AI\}\}/g;

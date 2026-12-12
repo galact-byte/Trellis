@@ -26,6 +26,25 @@ export interface TurnTrackerHooks {
 export class TurnTracker {
   #turns: ActiveTurn[] = [];
   #hooks: TurnTrackerHooks;
+  #recording = false;
+
+  get recording(): boolean {
+    return this.#recording;
+  }
+
+  async recordCompletion(
+    write: (turn: ActiveTurn) => Promise<void>,
+  ): Promise<void> {
+    const turn = this.current();
+    if (!turn) return;
+    this.#recording = true;
+    try {
+      await write(turn);
+    } finally {
+      this.#recording = false;
+      if (this.current() === turn) this.finish();
+    }
+  }
 
   constructor(hooks: TurnTrackerHooks = {}) {
     this.#hooks = hooks;

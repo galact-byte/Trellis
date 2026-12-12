@@ -930,6 +930,10 @@ async function collectTemplateFiles(
     preserveCodexAgentModelKeys(cwd, files);
   }
 
+  // Render managed commands before merging user settings and external specs.
+  for (const [filePath, content] of files) {
+    files.set(filePath, replacePythonCommandLiterals(content));
+  }
   preserveExistingClaudeStatusLine(cwd, files);
 
   for (const [filePath, content] of await collectRegistrySpecTemplates(cwd)) {
@@ -952,11 +956,6 @@ async function collectTemplateFiles(
         }
       }
     }
-  }
-
-  // Apply python3→python replacement for Windows consistency with init-time writes
-  for (const [filePath, content] of files) {
-    files.set(filePath, replacePythonCommandLiterals(content));
   }
 
   return files;

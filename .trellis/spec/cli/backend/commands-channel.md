@@ -269,7 +269,7 @@ trellis channel thread rename <name> <old-thread> <new-thread> [opts]
 ```ts
 // store/paths.ts (storage-layer signatures)
 channelRoot(): string                                       // TRELLIS_CHANNEL_ROOT ?? ~/.trellis/channels
-projectKey(cwd: string): string                             // sanitize: /[\\/_]/g→"-" then /[^A-Za-z0-9.-]/g→"-"
+projectKey(cwd: string): string                             // shared with core channelProjectKey; absolute path digest or verified legacy bucket
 currentProjectKey(): string                                 // TRELLIS_CHANNEL_PROJECT env ?? projectKey(process.cwd())
 projectDir(project?: string): string                        // <root>/<project>
 assertSafeName(name, kind = "channel"): void                // ^[A-Za-z0-9._-]+$, rejects "."/".."; throws "Invalid <kind> name: ..."
@@ -1111,7 +1111,7 @@ trellis channel send trellis-issue --scope global --as main --thread forum-mode 
 
 | Surface | Test type | Assertion points |
 |---------|-----------|-------------------|
-| `paths.projectKey(cwd)` | unit | (a) `"/Users/x"` → `"-Users-x"`, (b) backslash → `-`, (c) CJK/spaces/`#` → `-`, (d) idempotent on re-sanitized input |
+| `paths.projectKey(cwd)` | unit | (a) stable absolute path identity, (b) separate `_` / `-` and Unicode names, (c) reuse an old bucket only if all creation records agree on its owner |
 | `TRELLIS_CHANNEL_ROOT` override | integration | create a channel with env override; assert events land under that root, not `~/.trellis/channels` |
 | Global/project scope collision | integration | create same name in `_global` and current project; unscoped write throws before appending, explicit `--scope global` succeeds |
 | Thread reducer | unit/integration | create `type=forum`; post `opened` + `comment` + `status`; assert reduced state has title/status/labels/assignees/comment count |

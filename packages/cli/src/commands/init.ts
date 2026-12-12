@@ -20,6 +20,11 @@ import {
 import { AI_TOOLS, type CliFlag } from "../types/ai-tools.js";
 import { DIR_NAMES, FILE_NAMES, PATHS } from "../constants/paths.js";
 import { VERSION } from "../constants/version.js";
+import {
+  localTemplates,
+  ensureMarket,
+  installLocalTemplate,
+} from "../utils/local-templates.js";
 import { agentsMdContent } from "../templates/markdown/index.js";
 import {
   setWriteMode,
@@ -286,7 +291,7 @@ function logPythonAdaptationNotice(command: string): void {
   const osName = getOsDisplayName();
   console.log(
     chalk.blue(
-      `📌 ${osName} detected: Trellis rendered Python commands as "${command}" in generated hooks, settings, and help text`,
+      `📌 ${osName} detected: Trellis verified "${command}" for initialization; managed script commands use node .trellis/scripts/python.cjs at runtime`,
     ),
   );
 }
@@ -1123,6 +1128,42 @@ export async function init(options: InitOptions): Promise<void> {
       fs.readdirSync(tasksDirEarly).length === 0) &&
     (hadProjectContentAtStart || !hasHashesFile(cwd));
   const hasTemplateRequest = !!options.template || !!options.registry;
+  const isLocal = (id: string): boolean =>
+    !options.registry && /^(market|local):/.test(id);
+  const localChoices = (): { name: string; value: string }[] => {
+    const entries = localTemplates();
+    return [
+      ...(!entries.some((t) => t.id.startsWith("market:"))
+        ? [{ name: "默认市场（首次下载后可离线使用）", value: "__market__" }]
+        : []),
+      ...entries.map(({ id, name }) => ({
+        name: `${name} (${id})`,
+        value: id,
+      })),
+    ];
+  };
+  const pickMarket = async (): Promise<string> => {
+    ensureMarket();
+    const { template } = await inquirer.prompt<{ template: string }>([
+      {
+        name: "template",
+        type: "list",
+        message: "选择市场规范",
+        choices: localChoices().filter((t) => t.value.startsWith("market:")),
+      },
+    ]);
+    return template;
+  };
+  if (!options.registry && options.template?.startsWith("market:"))
+    ensureMarket();
+  if (
+    options.template &&
+    isLocal(options.template) &&
+    !localTemplates().some((t) => t.id === options.template)
+  )
+    throw new Error(
+      `找不到 ${options.template}，请运行 trellis templates 查看可用模板。`,
+    );
 
   if (
     !isFirstInit &&
@@ -1268,7 +1309,7 @@ export async function init(options: InitOptions): Promise<void> {
         // Per-package template selection (unless -y mode: all use blank spec)
         if (!options.yes && !options.template) {
           for (const pkg of detected) {
-            const { specSource } = await inquirer.prompt<{
+            const { specSource: sourceChoice } = await inquirer.prompt<{
               specSource: string;
             }>([
               {
@@ -1277,13 +1318,25 @@ export async function init(options: InitOptions): Promise<void> {
                 message: `Spec source for ${pkg.name} (${pkg.path}):`,
                 choices: [
                   { name: "From scratch (Trellis default)", value: "blank" },
+                  ...(!registry ? localChoices() : []),
                   { name: "Download remote template", value: "remote" },
                 ],
                 default: "blank",
               },
             ]);
 
-            if (specSource === "remote") {
+            const specSource =
+              sourceChoice === "__market__" ? await pickMarket() : sourceChoice;
+            if (isLocal(specSource)) {
+              const name = sanitizePkgName(pkg.name);
+              const result = await installLocalTemplate(
+                specSource,
+                path.join(cwd, PATHS.SPEC, name),
+                templateStrategy,
+              );
+              if (!result.skipped) remoteSpecPackages.add(name);
+              console.log(result.message);
+            } else if (specSource === "remote") {
               // Use existing template download flow, targeting spec/<name>/
               const destDir = path.join(
                 cwd,
@@ -1343,14 +1396,20 @@ export async function init(options: InitOptions): Promise<void> {
               PATHS.SPEC,
               sanitizePkgName(pkg.name),
             );
-            const result = await downloadTemplateById(
-              cwd,
-              options.template,
-              templateStrategy,
-              undefined,
-              registry,
-              destDir,
-            );
+            const result = isLocal(options.template)
+              ? await installLocalTemplate(
+                  options.template,
+                  destDir,
+                  templateStrategy,
+                )
+              : await downloadTemplateById(
+                  cwd,
+                  options.template,
+                  templateStrategy,
+                  undefined,
+                  registry,
+                  destDir,
+                );
             if (result.success && !result.skipped) {
               remoteSpecPackages.add(sanitizePkgName(pkg.name));
             }
@@ -1422,8 +1481,29 @@ export async function init(options: InitOptions): Promise<void> {
     ? `${registry.rawBaseUrl}/index.json`
     : TEMPLATE_INDEX_URL;
 
+  // Offline choices must not depend on marketplace availability.
+  const local =
+    registry || monorepoPackages || options.template || options.yes
+      ? undefined
+      : await inquirer.prompt<{ template: string }>([
+          {
+            type: "list",
+            name: "template",
+            message: "选择项目规范模板",
+            pageSize: 12,
+            choices: [
+              { name: "从空白规范开始", value: "blank" },
+              ...localChoices(),
+              { name: "上游市场 / 自定义远程源", value: "__remote__" },
+            ],
+          },
+        ]);
   if (monorepoPackages) {
     // Monorepo: template selection already handled above
+  } else if (local && local.template !== "__remote__") {
+    if (local.template && local.template !== "blank")
+      selectedTemplate =
+        local.template === "__market__" ? await pickMarket() : local.template;
   } else if (options.template) {
     // Template specified via --template flag
     selectedTemplate = options.template;
@@ -1445,7 +1525,6 @@ export async function init(options: InitOptions): Promise<void> {
       fetchedTemplates = probeResult.templates;
     }
   } else if (!options.yes) {
-    // Interactive mode: show template selection
     const timeoutSec = TIMEOUTS.INDEX_FETCH_MS / 1000;
     const sourceLabel = registry ? registry.gigetSource : TEMPLATE_INDEX_URL;
     console.log(
@@ -1712,7 +1791,15 @@ export async function init(options: InitOptions): Promise<void> {
   let useRemoteTemplate = false;
   let registrySpecConfigToPersist: SpecRegistryConfig | null = null;
 
-  if (selectedTemplate) {
+  if (selectedTemplate && !registry && isLocal(selectedTemplate)) {
+    const result = await installLocalTemplate(
+      selectedTemplate,
+      path.join(cwd, PATHS.SPEC),
+      templateStrategy,
+    );
+    useRemoteTemplate = !result.skipped;
+    console.log(result.message);
+  } else if (selectedTemplate) {
     // Marketplace mode: download specific template by ID
     console.log(chalk.blue(`📦 Downloading template "${selectedTemplate}"...`));
     console.log(chalk.gray("   This may take a moment on slow connections."));
@@ -1847,7 +1934,9 @@ export async function init(options: InitOptions): Promise<void> {
     console.log(chalk.blue("📁 Creating workflow structure..."));
     await createWorkflowStructure(cwd, {
       projectType,
-      skipSpecTemplates: useRemoteTemplate,
+      // A skipped local install must not seed guides or re-hash user files.
+      skipSpecTemplates:
+        useRemoteTemplate || !!(selectedTemplate && isLocal(selectedTemplate)),
       packages: monorepoPackages,
       remoteSpecPackages,
       workflowMdOverride,

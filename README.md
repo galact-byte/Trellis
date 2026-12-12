@@ -1,24 +1,19 @@
-<p align="center">
-<img src="assets/trellis.png" alt="Trellis" width="420">
-</p>
+<p align="center"><img src="https://raw.githubusercontent.com/galact-byte/Trellis/main/assets/header.png" alt="Trellis · AI 编程工作流" width="100%"></p>
 
-<p align="center">
-<strong>给 AI 编程助手用的项目工作流框架</strong><br/>
-<sub>把项目规范、任务计划和会话记忆存进仓库，让每次新会话都按同一套工程规则工作。</sub>
-</p>
+<p align="center"><strong>换一个会话，接着上次的任务做。</strong><br>把规范、任务计划和进度留在项目里，供 Claude Code、Codex、Pi 等 22 个编程工具使用。</p>
+
+<p align="center"><a href="#安装">安装</a> · <a href="#快速开始">快速开始</a> · <a href="https://github.com/galact-byte/trellis-templates">模板市场</a> · <a href="#已有项目与升级">升级</a> · <a href="https://github.com/galact-byte/Trellis/releases">版本记录</a></p>
 
 <p align="center">
 <a href="https://www.npmjs.com/package/@galact-byte/trellis"><img src="https://img.shields.io/npm/v/@galact-byte/trellis.svg?style=flat-square&color=2563eb" alt="npm version" /></a>
-<a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-16a34a.svg?style=flat-square" alt="license" /></a>
+<a href="https://github.com/galact-byte/Trellis/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-16a34a.svg?style=flat-square" alt="license" /></a>
 </p>
 
-## 能做什么
-
-- **项目规范自动注入**：规则写在 `.trellis/spec/`，会话开始时给出规范目录；规范声明了 `paths:` 的，AI 编辑匹配文件时再注入正文。
-- **按需建任务**：小改动直接做；复杂需求建任务，写好需求、设计和实现计划，开工前交给你审阅。
-- **主会话完成实现**：默认不把实现派给子代理，只在少数明确场景开独立审查或并行子任务。
-- **项目记忆**：`trellis mem` 检索项目文档和各平台的历史会话，新会话可以找回之前的决定。
-- **多平台**：同一套 `.trellis/` 结构可用于 Claude Code、Codex、Cursor、OpenCode、Pi 等 22 个 AI 编程工具。
+| 你要做什么 | Trellis 如何配合 |
+| :--- | :--- |
+| 修一处文案 | 在主会话直接修改和验证，不必先建任务。 |
+| 做一个跨模块功能 | 先审阅需求与计划，完成后按验收条件逐项核对。 |
+| 换工具继续开发 | 从项目文件恢复进度，用 `trellis mem` 查找之前做决定的原因。 |
 
 ## 安装
 
@@ -46,6 +41,28 @@ trellis init --claude --codex --pi -u 你的名字
 `trellis init --help` 列出全部平台参数。初始化后会生成 `.trellis/`（规范、任务、工作区记录、脚本）和所选平台的配置文件。
 
 项目里已有代码时，init 会建一个 bootstrap 任务：在第一次会话里让 AI 读真实代码，按模块写出 `.trellis/spec/` 下的规范。空仓库不会建这个任务，规范随项目增长再补。
+
+### 选择规范模板
+
+交互运行 `trellis init` 时，可以从空白规范开始，也可以选择[默认模板市场](https://github.com/galact-byte/trellis-templates)、个人目录、上游市场或自定义源。空白规范和默认工作流不需要联网。
+
+```bash
+trellis templates
+trellis init --pi -t market:python-cli --workflow market-tdd
+```
+
+`-t` 选择项目规范，`--workflow market-tdd` 启用测试驱动流程。省略 `--workflow` 使用内置的 `native`。不带前缀的上游模板 ID 和 `--registry` 自定义源仍可使用。
+
+默认市场提供 14 套规范，涵盖 Python、TypeScript、Rust、.NET、游戏测试和文档自动化等场景。首次获取需要 Git 和网络，不需要登录 GitHub。CLI 将市场快照保存在 `~/.trellis/market/`，之后可离线使用。运行 `trellis templates --refresh` 更新快照；更新失败时保留上次可用版本。刷新不会改写已有项目。
+
+<details>
+<summary>使用自己的本地模板库</summary>
+
+已有个人模板仓库时，运行一次 `trellis templates --add "本地仓库目录"`，之后初始化时就能看到 `local:` 开头的模板。仓库根目录的 `index.json` 需要包含 `templates` 数组，每项提供 `id`、`type: "spec"`、`name` 和相对目录 `path`。规范目录只放 Markdown 文件，入口为 `index.md`。
+
+个人来源路径保存在本机 `~/.trellis/templates.path`。更新本地仓库后，下次初始化会读取新内容。选中的规范会复制到项目 `.trellis/spec/`，提交前请确认适合共享。
+
+</details>
 
 ## 日常使用
 

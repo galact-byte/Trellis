@@ -1051,7 +1051,7 @@ async function copyAll(src: string, dest: string): Promise<void> {
   }
 }
 
-async function copyDirectoryWithStrategy(
+export async function copyDirectoryWithStrategy(
   srcDir: string,
   destDir: string,
   strategy: TemplateStrategy,

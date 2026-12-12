@@ -311,6 +311,9 @@ export interface RecallMemOptions {
   /** Total compact-JSON evidence-record character budget across all hits (default 3000). */
   maxChars?: number;
   platform?: MemSourceFilter;
+  /** Inclusive session window; document discovery is unaffected. */
+  since?: Date;
+  until?: Date;
 }
 
 /** One expanded source, returned by `readMemRefs`. */

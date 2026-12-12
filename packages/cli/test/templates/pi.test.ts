@@ -4,7 +4,9 @@ import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { EventEmitter } from "node:events";
 import vm from "node:vm";
+import { refusals, reviewRequest, dependent } from "../dispatch-cases.js";
 import ts from "typescript";
 import { collectPiTemplates } from "../../src/configurators/pi.js";
 import {
@@ -140,12 +142,77 @@ function evaluateExtension<T>(
     console,
     exports: moduleObject.exports,
     module: moduleObject,
+    setTimeout,
+    clearTimeout,
     process: sandboxProcess,
     require,
   });
   vm.runInContext(compiled, sandbox);
   return moduleObject.exports as T;
 }
+
+it.each([
+  "success",
+  "missing",
+  "error",
+  "aborted",
+  "exit-only",
+  "end-only",
+  "failure",
+  "terminal-error",
+])("Pi child completion: %s (#625/626/636/662)", async (mode) => {
+  const src =
+    getExtensionTemplate().replace(
+      "import { spawn, spawnSync }",
+      "import { spawnSync }",
+    ) +
+    `\nlet child;function spawn(){return child} export function invoke(c){child=c;return runPi(process.cwd(),'test',{},newRun('id','check','test'),()=>{});}`;
+  vi.useFakeTimers();
+  try {
+    const api = evaluateExtension<{
+      invoke: (c: EventEmitter) => Promise<{ failed: boolean; output: string }>;
+    }>(src, process.cwd(), {});
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new EventEmitter(),
+      kill: vi.fn(),
+      exitCode: null,
+    });
+    const result = Promise.resolve(api.invoke(child));
+    const message = {
+      role: "assistant",
+      content: [{ type: "text", text: "result" }],
+      stopReason:
+        mode === "error" || mode === "terminal-error"
+          ? "error"
+          : mode === "aborted"
+            ? "aborted"
+            : "stop",
+    };
+    function send(data: object) {
+      child.stdout.emit("data", Buffer.from(JSON.stringify(data) + "\n"));
+    }
+    send({ type: "session", metadata: "private-event" });
+    if (!["terminal-error", "failure"].includes(mode))
+      send({ type: "message_end", message });
+    if (!["missing", "failure"].includes(mode))
+      send({ type: "agent_end", messages: [message] });
+    if (mode !== "end-only")
+      child.emit(
+        mode === "exit-only" ? "exit" : "close",
+        mode === "failure" ? 1 : 0,
+      );
+    await vi.advanceTimersByTimeAsync(15000);
+    const value = await Promise.race([result, Promise.resolve(null)]);
+    expect(value).not.toBeNull();
+    expect(value?.output).not.toContain("private-event");
+    expect(value?.failed).toBe(
+      !["success", "exit-only", "end-only"].includes(mode),
+    );
+    if (!value?.failed) expect(value?.output).toBe("result");
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 function loadExtensionInternals(
   cwd = process.cwd(),
@@ -186,17 +253,13 @@ function loadMaxThinkingInternals(
 
 export { buildPiArgs, resolveRunCfg, splitModelThinking };
 `;
-  return evaluateExtension<MaxThinkingInternals>(
-    source,
-    process.cwd(),
-    {},
-  );
+  return evaluateExtension<MaxThinkingInternals>(source, process.cwd(), {});
 }
 
 function createMinimalTrellisRoot(): string {
   const root = mkdtempSync(join(tmpdir(), "trellis-pi-355-"));
   mkdirSync(join(root, ".pi"), { recursive: true });
-  mkdirSync(join(root, ".trellis", "scripts"), { recursive: true });
+  installRuntimeLauncher(root);
   writeFileSync(
     join(root, ".trellis", "workflow.md"),
     [
@@ -286,9 +349,7 @@ describe("pi templates", () => {
 
     // Schema must declare the three dispatch modes and the thinking enum so the LLM
     // can pick a valid mode and override thinking per call.
-    expect(extension).toContain(
-      'enum: ["single", "parallel", "chain"]',
-    );
+    expect(extension).toContain('enum: ["single", "parallel", "chain"]');
     expect(extension).toContain(
       'enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"]',
     );
@@ -560,7 +621,13 @@ describe("pi templates", () => {
       recursive: true,
     });
     writeFileSync(
-      join(root, ".trellis", ".runtime", "sessions", "pi_pi-unit-task-update.json"),
+      join(
+        root,
+        ".trellis",
+        ".runtime",
+        "sessions",
+        "pi_pi-unit-task-update.json",
+      ),
       JSON.stringify({ current_task: "tasks/07-07-cache-fix" }),
     );
 
@@ -660,7 +727,9 @@ describe("pi templates", () => {
         { type: "before_agent_start", systemPrompt: "BASE" },
         ctx,
       ) as { systemPrompt?: string; message?: { content?: string } };
-      expect(beforeAgentStart.systemPrompt).not.toContain("FOREIGN TASK CONTENT");
+      expect(beforeAgentStart.systemPrompt).not.toContain(
+        "FOREIGN TASK CONTENT",
+      );
       expect(beforeAgentStart.message?.content).not.toContain(
         "FOREIGN TASK CONTENT",
       );
@@ -877,7 +946,9 @@ fallbackModels:
     const { buildPiArgs } = loadExtensionInternals();
 
     // model + thinking → composes "model:thinking" suffix when not already present
-    expect(buildPiArgs({ model: "anthropic/claude-sonnet-4", thinking: "high" })).toEqual([
+    expect(
+      buildPiArgs({ model: "anthropic/claude-sonnet-4", thinking: "high" }),
+    ).toEqual([
       "--mode",
       "json",
       "-p",
@@ -938,7 +1009,15 @@ fallbackModels:
       fallbackModels: [],
     };
     const dogfoodExtension = readFileSync(
-      join(process.cwd(), "..", "..", ".pi", "extensions", "trellis", "index.ts"),
+      join(
+        process.cwd(),
+        "..",
+        "..",
+        ".pi",
+        "extensions",
+        "trellis",
+        "index.ts",
+      ),
       "utf-8",
     );
 
@@ -1046,7 +1125,7 @@ fallbackModels:
         'const { writeFileSync } = require("node:fs");',
         `writeFileSync(${JSON.stringify(capturedArgs)}, JSON.stringify(process.argv.slice(2)));`,
         `writeFileSync(${JSON.stringify(capturedCwd)}, process.cwd());`,
-        'process.stdout.write(JSON.stringify({ message: { role: "assistant", content: [{ type: "text", text: "fake child ok" }] } }) + "\\n");',
+        'console.log(JSON.stringify({type:"agent_end",messages:[{role:"assistant",content:[{type:"text",text:"fake child ok"}]}]}));',
         "",
       ].join("\n"),
     );
@@ -1117,181 +1196,194 @@ fallbackModels:
   });
 
   describe("permission-forwarding parent session (#610)", () => {
-  function writeHeartbeat(
-    sessionDir: string,
-    sessionId: string,
-    pid: number,
-    updatedAt: number,
-    fileName?: string,
-  ): void {
-    const dir = join(sessionDir, "permission-forwarding", "serving");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      join(dir, fileName ?? `${encodeURIComponent(sessionId)}.json`),
-      JSON.stringify({ sessionId, pid, updatedAt }),
-    );
-  }
+    function writeHeartbeat(
+      sessionDir: string,
+      sessionId: string,
+      pid: number,
+      updatedAt: number,
+      fileName?: string,
+    ): void {
+      const dir = join(sessionDir, "permission-forwarding", "serving");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, fileName ?? `${encodeURIComponent(sessionId)}.json`),
+        JSON.stringify({ sessionId, pid, updatedAt }),
+      );
+    }
 
-  it("prefers the serving heartbeat id over a live ctx id and stale PI_SESSION_ID", () => {
-    const sessionDir = mkdtempSync(join(tmpdir(), "trellis-pi-610-serving-"));
-    writeHeartbeat(sessionDir, "serving-session", process.pid, 200);
-    writeHeartbeat(sessionDir, "older-serving", process.pid, 100, "older.json");
-    writeHeartbeat(sessionDir, "other-process", process.pid + 1, 999);
+    it("prefers the serving heartbeat id over a live ctx id and stale PI_SESSION_ID", () => {
+      const sessionDir = mkdtempSync(join(tmpdir(), "trellis-pi-610-serving-"));
+      writeHeartbeat(sessionDir, "serving-session", process.pid, 200);
+      writeHeartbeat(
+        sessionDir,
+        "older-serving",
+        process.pid,
+        100,
+        "older.json",
+      );
+      writeHeartbeat(sessionDir, "other-process", process.pid + 1, 999);
 
-    try {
-      const { servingSessionId, parentSessionIdForChild, currentSessionId } =
-        loadExtensionInternals(process.cwd(), {
+      try {
+        const { servingSessionId, parentSessionIdForChild, currentSessionId } =
+          loadExtensionInternals(process.cwd(), {
+            PI_CODING_AGENT_SESSION_DIR: sessionDir,
+            PI_SESSION_ID: "stale-env-id",
+          });
+
+        expect(servingSessionId()).toBe("serving-session");
+        expect(
+          currentSessionId({
+            sessionManager: { getSessionId: () => "live-forked-id" },
+          }),
+        ).toBe("live-forked-id");
+        expect(
+          parentSessionIdForChild({
+            sessionManager: { getSessionId: () => "live-forked-id" },
+          }),
+        ).toBe("serving-session");
+      } finally {
+        rmSync(sessionDir, { recursive: true, force: true });
+      }
+    });
+
+    it("falls back to ctx then env when no serving heartbeat exists", () => {
+      const sessionDir = mkdtempSync(
+        join(tmpdir(), "trellis-pi-610-fallback-"),
+      );
+
+      try {
+        const withCtx = loadExtensionInternals(process.cwd(), {
           PI_CODING_AGENT_SESSION_DIR: sessionDir,
           PI_SESSION_ID: "stale-env-id",
         });
+        expect(
+          withCtx.parentSessionIdForChild({
+            sessionManager: { getSessionId: () => "ctx-session" },
+          }),
+        ).toBe("ctx-session");
 
-      expect(servingSessionId()).toBe("serving-session");
-      expect(
-        currentSessionId({
-          sessionManager: { getSessionId: () => "live-forked-id" },
-        }),
-      ).toBe("live-forked-id");
-      expect(
-        parentSessionIdForChild({
-          sessionManager: { getSessionId: () => "live-forked-id" },
-        }),
-      ).toBe("serving-session");
-    } finally {
-      rmSync(sessionDir, { recursive: true, force: true });
-    }
-  });
-
-  it("falls back to ctx then env when no serving heartbeat exists", () => {
-    const sessionDir = mkdtempSync(join(tmpdir(), "trellis-pi-610-fallback-"));
-
-    try {
-      const withCtx = loadExtensionInternals(process.cwd(), {
-        PI_CODING_AGENT_SESSION_DIR: sessionDir,
-        PI_SESSION_ID: "stale-env-id",
-      });
-      expect(
-        withCtx.parentSessionIdForChild({
-          sessionManager: { getSessionId: () => "ctx-session" },
-        }),
-      ).toBe("ctx-session");
-
-      const envOnly = loadExtensionInternals(process.cwd(), {
-        PI_CODING_AGENT_SESSION_DIR: sessionDir,
-        PI_SESSION_ID: "stale-env-id",
-      });
-      expect(envOnly.parentSessionIdForChild()).toBe("stale-env-id");
-    } finally {
-      rmSync(sessionDir, { recursive: true, force: true });
-    }
-  });
-
-  it("strips inherited PI_SESSION_ID and always marks the child as a subagent", () => {
-    const { buildChildEnv } = loadExtensionInternals(process.cwd(), {
-      PI_SESSION_ID: "parent-session",
-      PI_SESSIONID: "parent-session-alt",
-      PATH: "/usr/bin",
+        const envOnly = loadExtensionInternals(process.cwd(), {
+          PI_CODING_AGENT_SESSION_DIR: sessionDir,
+          PI_SESSION_ID: "stale-env-id",
+        });
+        expect(envOnly.parentSessionIdForChild()).toBe("stale-env-id");
+      } finally {
+        rmSync(sessionDir, { recursive: true, force: true });
+      }
     });
 
-    const withParent = buildChildEnv("pi_ctx", "serving-session");
-    expect(withParent.TRELLIS_SUBAGENT_CHILD).toBe("1");
-    expect(withParent.PI_SUBAGENT_CHILD).toBe("1");
-    expect(withParent.TRELLIS_CONTEXT_ID).toBe("pi_ctx");
-    expect(withParent.PI_SUBAGENT_PARENT_SESSION).toBe("serving-session");
-    expect(withParent.PI_SESSION_ID).toBeUndefined();
-    expect(withParent.PI_SESSIONID).toBeUndefined();
-
-    const noParent = buildChildEnv(null, null);
-    expect(noParent.PI_SUBAGENT_CHILD).toBe("1");
-    expect(noParent.PI_SUBAGENT_PARENT_SESSION).toBeUndefined();
-    expect(noParent.TRELLIS_CONTEXT_ID).toBeUndefined();
-  });
-
-  it("injects serving parent env into the spawned headless pi process", async () => {
-    const hostRoot = createMinimalTrellisRoot();
-    const sessionRoot = createMinimalTrellisRoot();
-    const sessionDir = mkdtempSync(join(tmpdir(), "trellis-pi-610-spawn-"));
-    const agentDir = join(sessionRoot, ".pi", "agents");
-    const fakeCli = join(sessionRoot, "fake-pi.cjs");
-    const capturedEnv = join(sessionRoot, "child-env.json");
-    mkdirSync(agentDir, { recursive: true });
-    writeFileSync(
-      join(agentDir, "trellis-implement.md"),
-      "---\nname: trellis-implement\n---\nImplement the task.\n",
-    );
-    writeHeartbeat(sessionDir, "serving-heartbeat-id", process.pid, Date.now());
-    writeFileSync(
-      fakeCli,
-      [
-        'const { writeFileSync } = require("node:fs");',
-        `writeFileSync(${JSON.stringify(capturedEnv)}, JSON.stringify({`,
-        "  PI_SUBAGENT_CHILD: process.env.PI_SUBAGENT_CHILD,",
-        "  PI_SUBAGENT_PARENT_SESSION: process.env.PI_SUBAGENT_PARENT_SESSION,",
-        "  TRELLIS_SUBAGENT_CHILD: process.env.TRELLIS_SUBAGENT_CHILD,",
-        "  PI_SESSION_ID: process.env.PI_SESSION_ID ?? null,",
-        "  PI_SESSIONID: process.env.PI_SESSIONID ?? null,",
-        "}));",
-        'process.stdout.write(JSON.stringify({ message: { role: "assistant", content: [{ type: "text", text: "fake child ok" }] } }) + "\\n");',
-        "",
-      ].join("\n"),
-    );
-
-    try {
-      const { trellisExtension } = loadExtensionInternals(hostRoot, {
-        TRELLIS_PI_CLI_JS: fakeCli,
-        PI_CODING_AGENT_SESSION_DIR: sessionDir,
-        PI_SESSION_ID: "stale-parent-id",
+    it("strips inherited PI_SESSION_ID and always marks the child as a subagent", () => {
+      const { buildChildEnv } = loadExtensionInternals(process.cwd(), {
+        PI_SESSION_ID: "parent-session",
+        PI_SESSIONID: "parent-session-alt",
+        PATH: "/usr/bin",
       });
-      let registeredTool: RegisteredPiTool | undefined;
-      const handlers = new Map<
-        string,
-        (event: unknown, ctx?: unknown) => unknown
-      >();
-      trellisExtension({
-        registerTool(tool) {
-          registeredTool = tool as RegisteredPiTool;
-        },
-        getThinkingLevel: () => "low",
-        on(event, handler) {
-          handlers.set(event, handler);
-        },
-      });
-      expect(registeredTool).toBeDefined();
-      if (!registeredTool)
-        throw new Error("trellis_subagent was not registered");
-      handlers.get("before_agent_start")?.(
-        { prompt: "用子代理实现这个任务", systemPrompt: "" },
-        {
-          cwd: sessionRoot,
-          sessionManager: { getSessionId: () => "live-forked-id" },
-        },
+
+      const withParent = buildChildEnv("pi_ctx", "serving-session");
+      expect(withParent.TRELLIS_SUBAGENT_CHILD).toBe("1");
+      expect(withParent.PI_SUBAGENT_CHILD).toBe("1");
+      expect(withParent.TRELLIS_CONTEXT_ID).toBe("pi_ctx");
+      expect(withParent.PI_SUBAGENT_PARENT_SESSION).toBe("serving-session");
+      expect(withParent.PI_SESSION_ID).toBeUndefined();
+      expect(withParent.PI_SESSIONID).toBeUndefined();
+
+      const noParent = buildChildEnv(null, null);
+      expect(noParent.PI_SUBAGENT_CHILD).toBe("1");
+      expect(noParent.PI_SUBAGENT_PARENT_SESSION).toBeUndefined();
+      expect(noParent.TRELLIS_CONTEXT_ID).toBeUndefined();
+    });
+
+    it("injects serving parent env into the spawned headless pi process", async () => {
+      const hostRoot = createMinimalTrellisRoot();
+      const sessionRoot = createMinimalTrellisRoot();
+      const sessionDir = mkdtempSync(join(tmpdir(), "trellis-pi-610-spawn-"));
+      const agentDir = join(sessionRoot, ".pi", "agents");
+      const fakeCli = join(sessionRoot, "fake-pi.cjs");
+      const capturedEnv = join(sessionRoot, "child-env.json");
+      mkdirSync(agentDir, { recursive: true });
+      writeFileSync(
+        join(agentDir, "trellis-implement.md"),
+        "---\nname: trellis-implement\n---\nImplement the task.\n",
+      );
+      writeHeartbeat(
+        sessionDir,
+        "serving-heartbeat-id",
+        process.pid,
+        Date.now(),
+      );
+      writeFileSync(
+        fakeCli,
+        [
+          'const { writeFileSync } = require("node:fs");',
+          `writeFileSync(${JSON.stringify(capturedEnv)}, JSON.stringify({`,
+          "  PI_SUBAGENT_CHILD: process.env.PI_SUBAGENT_CHILD,",
+          "  PI_SUBAGENT_PARENT_SESSION: process.env.PI_SUBAGENT_PARENT_SESSION,",
+          "  TRELLIS_SUBAGENT_CHILD: process.env.TRELLIS_SUBAGENT_CHILD,",
+          "  PI_SESSION_ID: process.env.PI_SESSION_ID ?? null,",
+          "  PI_SESSIONID: process.env.PI_SESSIONID ?? null,",
+          "}));",
+          'console.log(JSON.stringify({type:"agent_end",messages:[{role:"assistant",content:[{type:"text",text:"fake child ok"}]}]}));',
+          "",
+        ].join("\n"),
       );
 
-      const result = await registeredTool.execute(
-        "permission-forward-test",
-        { agent: "trellis-implement", prompt: "Implement the task" },
-        undefined,
-        undefined,
-        {
-          cwd: sessionRoot,
-          sessionManager: { getSessionId: () => "live-forked-id" },
-        },
-      );
+      try {
+        const { trellisExtension } = loadExtensionInternals(hostRoot, {
+          TRELLIS_PI_CLI_JS: fakeCli,
+          PI_CODING_AGENT_SESSION_DIR: sessionDir,
+          PI_SESSION_ID: "stale-parent-id",
+        });
+        let registeredTool: RegisteredPiTool | undefined;
+        const handlers = new Map<
+          string,
+          (event: unknown, ctx?: unknown) => unknown
+        >();
+        trellisExtension({
+          registerTool(tool) {
+            registeredTool = tool as RegisteredPiTool;
+          },
+          getThinkingLevel: () => "low",
+          on(event, handler) {
+            handlers.set(event, handler);
+          },
+        });
+        expect(registeredTool).toBeDefined();
+        if (!registeredTool)
+          throw new Error("trellis_subagent was not registered");
+        handlers.get("before_agent_start")?.(
+          { prompt: "用子代理实现这个任务", systemPrompt: "" },
+          {
+            cwd: sessionRoot,
+            sessionManager: { getSessionId: () => "live-forked-id" },
+          },
+        );
 
-      expect(result.content[0]?.text).toBe("fake child ok");
-      expect(JSON.parse(readFileSync(capturedEnv, "utf-8"))).toEqual({
-        PI_SUBAGENT_CHILD: "1",
-        PI_SUBAGENT_PARENT_SESSION: "serving-heartbeat-id",
-        TRELLIS_SUBAGENT_CHILD: "1",
-        PI_SESSION_ID: null,
-        PI_SESSIONID: null,
-      });
-    } finally {
-      rmSync(hostRoot, { recursive: true, force: true });
-      rmSync(sessionRoot, { recursive: true, force: true });
-      rmSync(sessionDir, { recursive: true, force: true });
-    }
+        const result = await registeredTool.execute(
+          "permission-forward-test",
+          { agent: "trellis-implement", prompt: "Implement the task" },
+          undefined,
+          undefined,
+          {
+            cwd: sessionRoot,
+            sessionManager: { getSessionId: () => "live-forked-id" },
+          },
+        );
+
+        expect(result.content[0]?.text).toBe("fake child ok");
+        expect(JSON.parse(readFileSync(capturedEnv, "utf-8"))).toEqual({
+          PI_SUBAGENT_CHILD: "1",
+          PI_SUBAGENT_PARENT_SESSION: "serving-heartbeat-id",
+          TRELLIS_SUBAGENT_CHILD: "1",
+          PI_SESSION_ID: null,
+          PI_SESSIONID: null,
+        });
+      } finally {
+        rmSync(hostRoot, { recursive: true, force: true });
+        rmSync(sessionRoot, { recursive: true, force: true });
+        rmSync(sessionDir, { recursive: true, force: true });
+      }
+    });
   });
-});
 
   describe("sub-agent release gate", () => {
     function rootWithActiveTask(
@@ -1316,15 +1408,24 @@ fallbackModels:
       const withDesign = rootWithActiveTask("pi_gate", {
         "prd.md": "# PRD\n",
         "design.md": "# Design\n",
+        "task.json": JSON.stringify({ status: "in_progress" }),
       });
       const withoutDesign = rootWithActiveTask("pi_gate", {
         "prd.md": "# PRD\n",
       });
       try {
         const { subagentRelease } = loadExtensionInternals(withDesign);
-        expect(subagentRelease(withDesign, "pi_gate", { agent: "check" })).toEqual(
-          { released: true, reason: "design-check" },
-        );
+        expect(
+          subagentRelease(
+            withDesign,
+            "pi_gate",
+            { agent: "check" },
+            "不要派发子代理",
+          ).released,
+        ).toBe(false);
+        expect(
+          subagentRelease(withDesign, "pi_gate", { agent: "check" }),
+        ).toEqual({ released: true, reason: "design-check" });
         expect(
           subagentRelease(withoutDesign, "pi_gate", { agent: "trellis-check" })
             .released,
@@ -1334,11 +1435,40 @@ fallbackModels:
             .released,
         ).toBe(false);
         expect(
-          subagentRelease(withDesign, null, { agent: "trellis-check" }).released,
+          subagentRelease(withDesign, null, { agent: "trellis-check" })
+            .released,
         ).toBe(false);
       } finally {
         rmSync(withDesign, { recursive: true, force: true });
         rmSync(withoutDesign, { recursive: true, force: true });
+      }
+    });
+
+    it("reserves one automatic design check only during implementation", () => {
+      const root = rootWithActiveTask("pi_gate", { "design.md": "# Design" });
+      try {
+        const file = join(root, ".trellis", "tasks", "12-11-gate", "task.json");
+        const check = (prompt?: string) =>
+          loadExtensionInternals(root).subagentRelease(
+            root,
+            "pi_gate",
+            { agent: "check" },
+            prompt,
+          ).released;
+        writeFileSync(file, JSON.stringify({ status: "planning" }));
+        expect.soft(check()).toBe(false);
+        writeFileSync(file, JSON.stringify({ status: "in_progress" }));
+        expect.soft(check("不要用子代理")).toBe(false);
+        expect.soft(check()).toBe(true);
+        expect.soft(check()).toBe(false);
+        expect.soft(check("请独立审查这次改动")).toBe(true);
+        writeFileSync(
+          join(root, ".trellis", "config.yaml"),
+          "dispatch_mode: inline\n",
+        );
+        expect.soft(check("请独立审查这次改动")).toBe(false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
       }
     });
 
@@ -1386,6 +1516,54 @@ fallbackModels:
         expect(userRequestsSubagent("Do not use a subagent here")).toBe(false);
         expect(userRequestsSubagent("修一下登录页的报错")).toBe(false);
         expect(userRequestsSubagent(undefined)).toBe(false);
+        expect
+          .soft(
+            subagentRelease(
+              root,
+              null,
+              { agent: "implement" },
+              "请独立审查这次改动",
+            ).released,
+          )
+          .toBe(false);
+        for (const text of [
+          ...refusals,
+          "为什么又派了子代理？",
+          "不需要独立检查",
+          "使用子代理有什么问题？",
+          "不要派发子代理",
+          "怎么又用子代理了",
+          "子代理报错了",
+          "不要并行",
+          "Why did you use a subagent?",
+        ]) {
+          expect.soft(userRequestsSubagent(text), text).toBe(false);
+        }
+        for (const text of [
+          "请独立审查这次改动",
+          reviewRequest,
+          "请并行处理这两个任务",
+          "Please review independently",
+        ]) {
+          expect.soft(userRequestsSubagent(text), text).toBe(true);
+        }
+        for (const [prompts, text] of [
+          ...dependent.map((pair) => [pair, "继续"] as const),
+          [["test docs", " test  docs "], "继续"],
+          [["A", "B"], "不要用子代理"],
+          [["A", "B"], "不要并行"],
+        ] as const) {
+          expect
+            .soft(
+              subagentRelease(
+                root,
+                null,
+                { mode: "parallel", prompts: [...prompts] },
+                text,
+              ).released,
+            )
+            .toBe(false);
+        }
         expect(
           subagentRelease(
             root,
@@ -1467,7 +1645,15 @@ fallbackModels:
 
   it("forwards permission asks to the serving parent session (#610)", () => {
     const dogfoodExtension = readFileSync(
-      join(process.cwd(), "..", "..", ".pi", "extensions", "trellis", "index.ts"),
+      join(
+        process.cwd(),
+        "..",
+        "..",
+        ".pi",
+        "extensions",
+        "trellis",
+        "index.ts",
+      ),
       "utf-8",
     );
 
@@ -1638,9 +1824,7 @@ describe("pi extension: context injection limits (issue #441)", () => {
       mkdirSync(join(root, ".trellis"), { recursive: true });
       writeConfig(
         root,
-        ["context_injection:", "  max_artifact_bytes: not-a-number"].join(
-          "\n",
-        ),
+        ["context_injection:", "  max_artifact_bytes: not-a-number"].join("\n"),
       );
       const { readContextInjectionLimits } = loadExtensionInternals();
       expect(readContextInjectionLimits(root).max_artifact_bytes).toBe(65536);
@@ -1709,13 +1893,11 @@ describe("pi extension: context injection limits (issue #441)", () => {
     it("does not misclassify legitimate multi-byte UTF-8 content as binary", () => {
       const root = createRoot();
       const taskDir = activateTask(root, "task-utf8-not-binary");
-      const multiByteContent =
-        "emoji: 🎉🚀 cjk: 中文测试 bmp: café naïve\n";
+      const multiByteContent = "emoji: 🎉🚀 cjk: 中文测试 bmp: café naïve\n";
       writeFileSync(join(root, "multibyte.md"), multiByteContent, "utf-8");
       writeFileSync(
         join(taskDir, "implement.jsonl"),
-        JSON.stringify({ file: "multibyte.md", reason: "unicode spec" }) +
-          "\n",
+        JSON.stringify({ file: "multibyte.md", reason: "unicode spec" }) + "\n",
         "utf-8",
       );
       writeConfig(root, "");
@@ -1754,7 +1936,11 @@ describe("pi extension: context injection limits (issue #441)", () => {
     it("truncates an oversized jsonl-referenced file at max_file_bytes with a notice", () => {
       const root = createRoot();
       const taskDir = activateTask(root, "task-oversize");
-      writeFileSync(join(root, "big.txt"), "A".repeat(2 * 1024 * 1024), "utf-8");
+      writeFileSync(
+        join(root, "big.txt"),
+        "A".repeat(2 * 1024 * 1024),
+        "utf-8",
+      );
       writeFileSync(
         join(taskDir, "implement.jsonl"),
         JSON.stringify({ file: "big.txt", reason: "big" }) + "\n",
@@ -1999,10 +2185,18 @@ describe("pi extension dispatch_mode", () => {
   });
 });
 
+function installRuntimeLauncher(root: string): void {
+  mkdirSync(join(root, ".trellis", "scripts"), { recursive: true });
+  writeFileSync(
+    join(root, ".trellis/scripts/python.cjs"),
+    readFileSync("src/templates/trellis/scripts/python.cjs"),
+  );
+}
+
 describe("pi path-scoped spec injection", () => {
   function setupPiSpecFixture(): string {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "trellis-pi-spec-")));
-    mkdirSync(join(root, ".trellis"), { recursive: true });
+    installRuntimeLauncher(root);
     const hooksDir = join(root, ".pi", "hooks");
     mkdirSync(hooksDir, { recursive: true });
     writeFileSync(

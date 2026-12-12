@@ -36,6 +36,7 @@ import {
 } from "../../src/templates/claude/index.js";
 import {
   resolvePlaceholders,
+  resolveProjectHooks,
   resolveAllAsSkills,
   resolveAllAsSkillsNeutral,
   resolveBundledSkills,
@@ -107,13 +108,14 @@ const CONFIGURE_ONLY_PATHS = new Set([".claude/hooks/statusline.py"]);
  * `Map<path, content>` cannot express an empty directory, so each one is
  * named here against the platform that needs it.
  */
-const CONFIGURE_ONLY_EMPTY_DIRS: Partial<Record<(typeof PLATFORM_IDS)[number], string[]>> =
-  {
-    // Trellis ships no Codex-specific skills (they all land in
-    // `.agents/skills/`, which Codex reads too). The directory is still
-    // created so users have the conventional place for their own.
-    codex: [".codex/skills"],
-  };
+const CONFIGURE_ONLY_EMPTY_DIRS: Partial<
+  Record<(typeof PLATFORM_IDS)[number], string[]>
+> = {
+  // Trellis ships no Codex-specific skills (they all land in
+  // `.agents/skills/`, which Codex reads too). The directory is still
+  // created so users have the conventional place for their own.
+  codex: [".codex/skills"],
+};
 
 /** Every file under `root`, as POSIX paths relative to `root`. */
 function walkFiles(root: string, rel = ""): string[] {
@@ -195,13 +197,17 @@ describe("getConfiguredPlatforms", () => {
     });
     expect(getConfiguredPlatforms(tmpDir).has("devin")).toBe(false);
 
-    fs.writeFileSync(path.join(workflowsDir, "trellis-continue.md"), "# Trellis");
+    fs.writeFileSync(
+      path.join(workflowsDir, "trellis-continue.md"),
+      "# Trellis",
+    );
     const result = getConfiguredPlatforms(tmpDir);
     expect(result.has("devin")).toBe(true);
   });
 
-  it("detects every platform from the files Trellis tracked for it", async () => {
-    for (const id of PLATFORM_IDS) {
+  it.each(PLATFORM_IDS)(
+    "detects %s from the files Trellis tracked for it",
+    async (id) => {
       const platformRoot = path.join(tmpDir, id);
       fs.mkdirSync(platformRoot, { recursive: true });
       const written = startRecordingWrites(platformRoot);
@@ -214,8 +220,8 @@ describe("getConfiguredPlatforms", () => {
       initializeHashes(platformRoot, { trackedPaths: written });
 
       expect([...getConfiguredPlatforms(platformRoot)]).toEqual([id]);
-    }
-  });
+    },
+  );
 
   it("ignores unrelated directories", () => {
     fs.mkdirSync(path.join(tmpDir, ".vscode"));
@@ -264,124 +270,79 @@ describe("configurePlatform", () => {
     expect(fs.existsSync(path.join(tmpDir, ".codex"))).toBe(true);
   });
 
-  it("configurePlatform writes collected templates byte-for-byte for every platform", async () => {
-    for (const id of PLATFORM_IDS) {
-      const platformDir = fs.mkdtempSync(
-        path.join(os.tmpdir(), `trellis-parity-${id}-`),
+  it.each(PLATFORM_IDS)(
+    "configurePlatform writes collected templates byte-for-byte: %s",
+    async (id) => {
+      await configurePlatform(id, tmpDir);
+      const templates = collectPlatformTemplates(id);
+      expect(templates, `${id} should expose template tracking`).toBeInstanceOf(
+        Map,
       );
-      try {
-        await configurePlatform(id, platformDir);
-        const templates = collectPlatformTemplates(id);
+      if (!templates) throw new Error(`${id} did not expose template tracking`);
+      for (const [relativePath, expectedContent] of templates) {
+        const targetPath = path.join(tmpDir, ...relativePath.split("/"));
         expect(
-          templates,
-          `${id} should expose template tracking`,
-        ).toBeInstanceOf(Map);
-        if (!templates) {
-          throw new Error(`${id} did not expose template tracking`);
-        }
-
-        for (const [relativePath, expectedContent] of templates) {
-          const targetPath = path.join(platformDir, ...relativePath.split("/"));
-          expect(
-            fs.existsSync(targetPath),
-            `${id} should write ${relativePath}`,
-          ).toBe(true);
-          expect(readConfiguredFile(platformDir, relativePath)).toBe(
-            expectedContent,
-          );
-        }
-      } finally {
-        fs.rmSync(platformDir, { recursive: true, force: true });
+          fs.existsSync(targetPath),
+          `${id} should write ${relativePath}`,
+        ).toBe(true);
+        expect(readConfiguredFile(tmpDir, relativePath)).toBe(expectedContent);
       }
-    }
-  });
+    },
+  );
 
-  it("configurePlatform writes no file collectTemplates does not describe, for every platform", async () => {
-    // The reverse of the assertion above. Without it, "configure writes a file
-    // collectTemplates forgot" passes the suite silently — the exact failure
-    // mode that shipped in 0.5.5 (codex trellis-start).
-    for (const id of PLATFORM_IDS) {
-      const platformDir = fs.mkdtempSync(
-        path.join(os.tmpdir(), `trellis-reverse-${id}-`),
+  it.each(PLATFORM_IDS)(
+    "configurePlatform tracks all writes and is idempotent: %s",
+    async (id) => {
+      await configurePlatform(id, tmpDir);
+      const templates = collectPlatformTemplates(id);
+      if (!templates) throw new Error(`${id} did not expose template tracking`);
+      const undescribed = walkFiles(tmpDir).filter(
+        (file) => !templates.has(file) && !CONFIGURE_ONLY_PATHS.has(file),
       );
-      try {
-        await configurePlatform(id, platformDir);
-        const templates = collectPlatformTemplates(id);
-        if (!templates) {
-          throw new Error(`${id} did not expose template tracking`);
-        }
+      expect(undescribed).toEqual([]);
+      expect(walkEmptyDirs(tmpDir)).toEqual(
+        CONFIGURE_ONLY_EMPTY_DIRS[id] ?? [],
+      );
+      const first = snapshotDir(tmpDir);
+      await configurePlatform(id, tmpDir);
+      expect(snapshotDir(tmpDir)).toEqual(first);
+    },
+  );
 
-        const undescribed = walkFiles(platformDir).filter(
-          (relPath) =>
-            !templates.has(relPath) && !CONFIGURE_ONLY_PATHS.has(relPath),
-        );
+  it.each(PLATFORM_IDS)(
+    "configurePlatform and collectTemplates agree under Windows python rendering: %s",
+    async (id) => {
+      // `collectPlatformTemplates` rewrites python3 → python for the whole map in
+      // one place; `configure` has to reach the same bytes. A site that writes
+      // raw content is invisible on macOS/Linux, where the rewrite is a no-op.
+      setResolvedPythonCommand("python");
+      try {
+        await configurePlatform(id, tmpDir);
+        const templates = collectPlatformTemplates(id);
+        if (!templates)
+          throw new Error(`${id} did not expose template tracking`);
+
+        const onDisk = walkFiles(tmpDir);
         expect(
-          undescribed,
-          `${id} wrote files that collectTemplates does not describe`,
+          onDisk.filter(
+            (file) => !templates.has(file) && !CONFIGURE_ONLY_PATHS.has(file),
+          ),
+          `${id} wrote undescribed files under Windows rendering`,
         ).toEqual([]);
-
-        expect(
-          walkEmptyDirs(platformDir),
-          `${id} created empty directories not named in CONFIGURE_ONLY_EMPTY_DIRS`,
-        ).toEqual(CONFIGURE_ONLY_EMPTY_DIRS[id] ?? []);
-
-        // Idempotency: init runs configure, update runs collectTemplates, and
-        // re-running init must not accumulate or rewrite anything.
-        const first = snapshotDir(platformDir);
-        await configurePlatform(id, platformDir);
-        expect(snapshotDir(platformDir), `${id} is not idempotent`).toEqual(
-          first,
-        );
-      } finally {
-        fs.rmSync(platformDir, { recursive: true, force: true });
-      }
-    }
-  });
-
-  it("configurePlatform and collectTemplates agree under Windows python rendering", async () => {
-    // `collectPlatformTemplates` rewrites python3 → python for the whole map in
-    // one place; `configure` has to reach the same bytes. A site that writes
-    // raw content is invisible on macOS/Linux, where the rewrite is a no-op.
-    setResolvedPythonCommand("python");
-    try {
-      for (const id of PLATFORM_IDS) {
-        const platformDir = fs.mkdtempSync(
-          path.join(os.tmpdir(), `trellis-win-${id}-`),
-        );
-        try {
-          await configurePlatform(id, platformDir);
-          const templates = collectPlatformTemplates(id);
-          if (!templates) {
-            throw new Error(`${id} did not expose template tracking`);
-          }
-
-          const onDisk = walkFiles(platformDir);
+        for (const [relativePath, expectedContent] of templates) {
+          expect(onDisk, `${id} should write ${relativePath}`).toContain(
+            relativePath,
+          );
           expect(
-            onDisk.filter(
-              (relPath) =>
-                !templates.has(relPath) && !CONFIGURE_ONLY_PATHS.has(relPath),
-            ),
-            `${id} wrote undescribed files under Windows rendering`,
-          ).toEqual([]);
-
-          for (const [relativePath, expectedContent] of templates) {
-            expect(
-              onDisk.includes(relativePath),
-              `${id} should write ${relativePath}`,
-            ).toBe(true);
-            expect(
-              readConfiguredFile(platformDir, relativePath),
-              `${id}: ${relativePath} differs under Windows rendering`,
-            ).toBe(expectedContent);
-          }
-        } finally {
-          fs.rmSync(platformDir, { recursive: true, force: true });
+            readConfiguredFile(tmpDir, relativePath),
+            `${id}: ${relativePath} differs under Windows rendering`,
+          ).toBe(expectedContent);
         }
+      } finally {
+        resetResolvedPythonCommand();
       }
-    } finally {
-      resetResolvedPythonCommand();
-    }
-  });
+    },
+  );
 
   it("configurePlatform('claude-code', --with-statusline) writes exactly one undescribed file", async () => {
     // The one named exemption, exercised. `--with-statusline` is the only opt-in
@@ -475,10 +436,12 @@ describe("configurePlatform", () => {
     const hooksPath = path.join(tmpDir, ".codex", "hooks.json");
     expect(fs.existsSync(hooksPath)).toBe(true);
     const content = fs.readFileSync(hooksPath, "utf-8");
-    const expectedPythonCmd =
-      process.platform === "win32" ? "python" : "python3";
-    expect(content).toContain(
-      `"command": "${expectedPythonCmd} -X utf8 .codex/hooks/inject-workflow-state.py"`,
+    const command =
+      JSON.parse(content).hooks.UserPromptSubmit[0].hooks[0].command;
+    expect(command).toContain('node -e ');
+    expect(command).toContain('python.cjs');
+    expect(command.endsWith(" .codex/hooks/inject-workflow-state.py")).toBe(
+      true,
     );
     expect(content).not.toContain("{{PYTHON_CMD}}");
   });
@@ -514,8 +477,7 @@ describe("configurePlatform", () => {
   it("configurePlatform('kiro') writes main agent, IDE hook, and shared hooks", async () => {
     await configurePlatform("kiro", tmpDir);
 
-    const expectedPythonCmd =
-      process.platform === "win32" ? "python" : "python3";
+    const expectedPythonCmd = 'node .trellis/scripts/python.cjs';
 
     // Shared hooks now include per-turn + session-start, not just subagent.
     const hooksDir = path.join(tmpDir, ".kiro", "hooks");
@@ -916,7 +878,9 @@ describe("configurePlatform", () => {
       fs.mkdirSync(path.join(emptyDir, ".snow"), { recursive: true });
       fs.writeFileSync(path.join(emptyDir, ".snow", "settings.json"), "{}");
       expect(getConfiguredPlatforms(emptyDir).has("snow")).toBe(false);
-      fs.mkdirSync(path.join(emptyDir, ".snow", "commands"), { recursive: true });
+      fs.mkdirSync(path.join(emptyDir, ".snow", "commands"), {
+        recursive: true,
+      });
       expect(getConfiguredPlatforms(emptyDir).has("snow")).toBe(false);
       fs.mkdirSync(path.join(emptyDir, ".snow", "agents"), { recursive: true });
       expect(getConfiguredPlatforms(emptyDir).has("snow")).toBe(false);
@@ -1039,9 +1003,7 @@ describe("configurePlatform", () => {
       "trellis-finish-work",
     ]) {
       expect(
-        fs.existsSync(
-          path.join(tmpDir, ".dsh", "skills", name, "SKILL.md"),
-        ),
+        fs.existsSync(path.join(tmpDir, ".dsh", "skills", name, "SKILL.md")),
       ).toBe(true);
     }
     expect(
@@ -1063,13 +1025,7 @@ describe("configurePlatform", () => {
     ).toBe(false);
     expect(
       fs.existsSync(
-        path.join(
-          tmpDir,
-          ".dsh",
-          "skills",
-          "trellis-agent-check",
-          "SKILL.md",
-        ),
+        path.join(tmpDir, ".dsh", "skills", "trellis-agent-check", "SKILL.md"),
       ),
     ).toBe(true);
     expect(
@@ -1078,10 +1034,7 @@ describe("configurePlatform", () => {
       ),
     ).toBe(false);
 
-    const guide = fs.readFileSync(
-      path.join(tmpDir, ".dsh", "DSH.md"),
-      "utf-8",
-    );
+    const guide = fs.readFileSync(path.join(tmpDir, ".dsh", "DSH.md"), "utf-8");
     expect(guide).toContain("class-2");
     expect(guide).toContain("Without companion plugin");
     expect(guide).toContain("run_in_background: false");
@@ -1368,7 +1321,7 @@ describe("configurePlatform", () => {
       path.join(tmpDir, ".claude", "settings.json"),
       "utf-8",
     );
-    expect(content).toBe(resolvePlaceholders(claudeSettingsTemplate));
+    expect(content).toBe(resolveProjectHooks(claudeSettingsTemplate));
     expect(content).not.toContain("statusLine");
   });
 
@@ -1404,7 +1357,7 @@ describe("configurePlatform", () => {
     ]);
     // Everything besides statusLine is unchanged from the default template
     const expected = JSON.parse(
-      resolvePlaceholders(claudeSettingsTemplate),
+      resolveProjectHooks(claudeSettingsTemplate),
     ) as Record<string, unknown>;
     expect(settings.env).toEqual(expected.env);
     expect(settings.hooks).toEqual(expected.hooks);
@@ -1550,7 +1503,7 @@ describe("configurePlatform", () => {
     expect(extension).toContain('pi.on?.("tool_call"');
     expect(extension).toContain("ctx?.sessionManager?.getSessionId");
     expect(extension).toContain("TRELLIS_PI_CLI_JS");
-    expect(extension).toContain("function formatPiOutput");
+    expect(extension).toContain("function recordAssistantOutcome");
     expect(extension).toContain('"## Trellis Agent Definition"');
     expect(extension).toContain("ctx?.ui?.notify?.(");
     expect(extension).toContain("systemPrompt:");
@@ -1661,17 +1614,15 @@ describe("configurePlatform", () => {
     ).toBeDefined();
   });
 
-  it("does not throw for any platform", async () => {
-    for (const id of PLATFORM_IDS) {
-      const platformDir = fs.mkdtempSync(
-        path.join(os.tmpdir(), `trellis-cfg-${id}-`),
-      );
-      try {
-        setWriteMode("force");
-        await expect(configurePlatform(id, platformDir)).resolves.not.toThrow();
-      } finally {
-        fs.rmSync(platformDir, { recursive: true, force: true });
-      }
+  it.each(PLATFORM_IDS)("configures %s without throwing", async (id) => {
+    const platformDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), `trellis-cfg-${id}-`),
+    );
+    try {
+      setWriteMode("force");
+      await expect(configurePlatform(id, platformDir)).resolves.not.toThrow();
+    } finally {
+      fs.rmSync(platformDir, { recursive: true, force: true });
     }
   });
 
@@ -1679,7 +1630,7 @@ describe("configurePlatform", () => {
     const templates = collectPlatformTemplates("codex");
     expect(templates).toBeInstanceOf(Map);
     expect(templates?.get(".codex/hooks.json")).toBe(
-      resolvePlaceholders(getCodexHooksConfig()),
+      resolveProjectHooks(getCodexHooksConfig()),
     );
   });
 

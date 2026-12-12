@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
+import { refusals, reviewRequest, dependent } from "../dispatch-cases.js";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,7 +46,8 @@ function loadOmpExtension(): OmpExtension {
   });
   vm.runInContext(compiled, sandbox);
   const extension = moduleObject.exports.default;
-  if (!extension) throw new Error("OMP extension template has no default export");
+  if (!extension)
+    throw new Error("OMP extension template has no default export");
   return extension;
 }
 
@@ -57,21 +59,41 @@ function captureOmpHandlers(): Map<string, OmpEventHandler> {
   return handlers;
 }
 
-function makeOmpProject(): { root: string; taskDir: string; sessionId: string } {
-  const root = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "trellis-omp-") );
+function makeOmpProject(): {
+  root: string;
+  taskDir: string;
+  sessionId: string;
+} {
+  const root = fs.mkdtempSync(
+    path.join(process.env.TMPDIR ?? "/tmp", "trellis-omp-"),
+  );
   const taskDir = path.join(root, ".trellis", "tasks", "08-13-context-limits");
   const sessionId = "context_limits";
-  fs.mkdirSync(path.join(root, ".trellis", ".runtime", "sessions"), { recursive: true });
+  fs.mkdirSync(path.join(root, ".trellis", ".runtime", "sessions"), {
+    recursive: true,
+  });
   fs.mkdirSync(taskDir, { recursive: true });
-  fs.writeFileSync(path.join(taskDir, "task.json"), JSON.stringify({ status: "in_progress", title: "Context limits" }));
   fs.writeFileSync(
-    path.join(root, ".trellis", ".runtime", "sessions", "omp_context_limits.json"),
+    path.join(taskDir, "task.json"),
+    JSON.stringify({ status: "in_progress", title: "Context limits" }),
+  );
+  fs.writeFileSync(
+    path.join(
+      root,
+      ".trellis",
+      ".runtime",
+      "sessions",
+      "omp_context_limits.json",
+    ),
     JSON.stringify({ current_task: ".trellis/tasks/08-13-context-limits" }),
   );
   return { root, taskDir, sessionId };
 }
 
-async function runSessionStart(root: string, sessionId: string): Promise<string> {
+async function runSessionStart(
+  root: string,
+  sessionId: string,
+): Promise<string> {
   const messages: { customType?: string; content?: string }[] = [];
   const handlers = new Map<string, OmpEventHandler>();
   loadOmpExtension()({
@@ -82,12 +104,18 @@ async function runSessionStart(root: string, sessionId: string): Promise<string>
   } as never);
   const handler = handlers.get("session_start");
   if (!handler) throw new Error("OMP extension did not register session_start");
-  await handler({}, {
-    cwd: root,
-    sessionManager: { getSessionId: () => sessionId },
-    ui: { notify: () => undefined },
-  });
-  return messages.find((message) => message.customType === "trellis-task-context")?.content ?? "";
+  await handler(
+    {},
+    {
+      cwd: root,
+      sessionManager: { getSessionId: () => sessionId },
+      ui: { notify: () => undefined },
+    },
+  );
+  return (
+    messages.find((message) => message.customType === "trellis-task-context")
+      ?.content ?? ""
+  );
 }
 
 describe("omp templates", () => {
@@ -127,7 +155,9 @@ describe("omp templates", () => {
     expect(extension).not.toContain("process.env.TRELLIS_CONTEXT_ID =");
     expect(extension).toContain('buildContextKey("omp", "session", sessionId)');
     expect(extension).toContain("realpathSync");
-    expect(extension).toContain("resolveProjectFile(projectRoot, file, trustedRoots)");
+    expect(extension).toContain(
+      "resolveProjectFile(projectRoot, file, trustedRoots)",
+    );
     expect(extension).toContain("readFilePrefix(targetPath");
     expect(extension).toContain("if (!key) return null;");
     expect(extension).toContain("return key;");
@@ -152,7 +182,12 @@ describe("omp templates", () => {
     };
 
     handler(
-      { type: "tool_call", toolName: "bash", toolCallId: "call-1", input: params },
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "call-1",
+        input: params,
+      },
       { sessionManager: { getSessionId: () => "session/a" } },
     );
 
@@ -171,7 +206,12 @@ describe("omp templates", () => {
     };
 
     handler(
-      { type: "tool_call", toolName: "bash", toolCallId: "call-2", input: params },
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "call-2",
+        input: params,
+      },
       { sessionManager: { getSessionId: () => "session/b" } },
     );
 
@@ -185,7 +225,12 @@ describe("omp templates", () => {
     const params: Record<string, unknown> = { path: "README.md" };
 
     handler(
-      { type: "tool_call", toolName: "read", toolCallId: "call-3", input: params },
+      {
+        type: "tool_call",
+        toolName: "read",
+        toolCallId: "call-3",
+        input: params,
+      },
       { sessionManager: { getSessionId: () => "session/c" } },
     );
 
@@ -219,7 +264,11 @@ describe("omp templates", () => {
       try {
         const result = (await gate(
           root,
-          { agent: "trellis-implement", task: "Implement it", solutionSpace: "" },
+          {
+            agent: "trellis-implement",
+            task: "Implement it",
+            solutionSpace: "",
+          },
           "继续",
         )) as { block?: boolean; reason?: string } | undefined;
         expect(result?.block).toBe(true);
@@ -235,7 +284,11 @@ describe("omp templates", () => {
         expect(
           await gate(
             root,
-            { agent: "trellis-implement", task: "Implement it", solutionSpace: "" },
+            {
+              agent: "trellis-implement",
+              task: "Implement it",
+              solutionSpace: "",
+            },
             "用子代理实现这个任务",
           ),
         ).toBeUndefined();
@@ -248,7 +301,11 @@ describe("omp templates", () => {
             ],
           }),
         ).toBeUndefined();
-        const check = { agent: "trellis-check", task: "Check", solutionSpace: "" };
+        const check = {
+          agent: "trellis-check",
+          task: "Check",
+          solutionSpace: "",
+        };
         expect(
           ((await gate(root, check)) as { block?: boolean } | undefined)?.block,
         ).toBe(true);
@@ -259,11 +316,100 @@ describe("omp templates", () => {
       }
     });
 
+    it("rejects refusals, complaints and repeated parallel tasks", async () => {
+      const { root, taskDir } = makeOmpProject();
+      try {
+        const a = {
+          agent: "trellis-check",
+          task: "Review A",
+          solutionSpace: "",
+        };
+        const b = { ...a, task: "Review B" };
+        for (const text of refusals)
+          expect
+            .soft(await gate(root, a, text), text)
+            .toMatchObject({ block: true });
+        expect.soft(await gate(root, a, reviewRequest)).toBeUndefined();
+        for (const pair of dependent)
+          expect
+            .soft(
+              await gate(root, { tasks: pair.map((task) => ({ ...a, task })) }),
+            )
+            .toMatchObject({ block: true });
+        expect
+          .soft(await gate(root, a, "为什么又派了子代理？"))
+          .toMatchObject({ block: true });
+        expect.soft(await gate(root, a, "请独立审查这次改动")).toBeUndefined();
+        expect
+          .soft(await gate(root, a, "不需要独立检查"))
+          .toMatchObject({ block: true });
+        expect
+          .soft(await gate(root, a, "使用子代理有什么问题？"))
+          .toMatchObject({ block: true });
+        expect
+          .soft(await gate(root, { tasks: [a, a] }))
+          .toMatchObject({ block: true });
+        expect
+          .soft(await gate(root, { tasks: [a, b] }, "不要派发子代理"))
+          .toMatchObject({ block: true });
+        fs.writeFileSync(path.join(taskDir, "design.md"), "# Design");
+        expect
+          .soft(await gate(root, a, "不要用子代理"))
+          .toMatchObject({ block: true });
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("checks task status, repeated dispatches and inline mode across reloads", async () => {
+      const { root, taskDir } = makeOmpProject();
+      try {
+        const check = {
+          agent: "trellis-check",
+          task: "Review",
+          solutionSpace: "",
+        };
+        const status = (value: string) =>
+          fs.writeFileSync(
+            path.join(taskDir, "task.json"),
+            JSON.stringify({ status: value }),
+          );
+        fs.writeFileSync(path.join(taskDir, "design.md"), "# Design");
+        status("planning");
+        expect.soft(await gate(root, check)).toMatchObject({ block: true });
+        status("in_progress");
+        expect.soft(await gate(root, check)).toBeUndefined();
+        expect.soft(await gate(root, check)).toMatchObject({ block: true });
+        expect.soft(await gate(root, check, "请独立审查")).toBeUndefined();
+        fs.writeFileSync(
+          path.join(root, ".trellis", "config.yaml"),
+          "dispatch_mode: inline\n",
+        );
+        expect
+          .soft(await gate(root, check, "请独立审查"))
+          .toMatchObject({ block: true });
+        expect
+          .soft(
+            await gate(root, { tasks: [check, { ...check, task: "Test" }] }),
+          )
+          .toMatchObject({ block: true });
+        expect
+          .soft(await gate(root, { agent: "explore", task: "Find" }))
+          .toBeUndefined();
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
     it("leaves non-Trellis task agents alone", async () => {
       const { root } = makeOmpProject();
       try {
         expect(
-          await gate(root, { agent: "explore", task: "Find it", solutionSpace: "" }),
+          await gate(root, {
+            agent: "explore",
+            task: "Find it",
+            solutionSpace: "",
+          }),
         ).toBeUndefined();
       } finally {
         fs.rmSync(root, { recursive: true, force: true });
@@ -370,9 +516,16 @@ describe("omp templates", () => {
   });
 
   it("refreshes task context when a referenced file changes mid-session", async () => {
-    const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-omp-refresh-"));
+    const projectRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), "trellis-omp-refresh-"),
+    );
     const taskDir = path.join(projectRoot, ".trellis", "tasks", "demo-task");
-    const sessionsDir = path.join(projectRoot, ".trellis", ".runtime", "sessions");
+    const sessionsDir = path.join(
+      projectRoot,
+      ".trellis",
+      ".runtime",
+      "sessions",
+    );
     const referencedFile = path.join(projectRoot, "docs", "changing.md");
     const messages: { customType?: string; content?: string }[] = [];
 
@@ -380,7 +533,10 @@ describe("omp templates", () => {
       fs.mkdirSync(taskDir, { recursive: true });
       fs.mkdirSync(sessionsDir, { recursive: true });
       fs.mkdirSync(path.dirname(referencedFile), { recursive: true });
-      fs.writeFileSync(path.join(taskDir, "task.json"), JSON.stringify({ status: "in_progress" }));
+      fs.writeFileSync(
+        path.join(taskDir, "task.json"),
+        JSON.stringify({ status: "in_progress" }),
+      );
       fs.writeFileSync(referencedFile, "old context body");
       fs.writeFileSync(
         path.join(taskDir, "implement.jsonl"),
@@ -394,11 +550,13 @@ describe("omp templates", () => {
       const handlers = new Map<string, OmpEventHandler>();
       loadOmpExtension()({
         on: (event, handler) => handlers.set(event, handler),
-        sendMessage: async (message) => messages.push(message as { customType?: string; content?: string }),
+        sendMessage: async (message) =>
+          messages.push(message as { customType?: string; content?: string }),
       });
       const sessionStart = handlers.get("session_start");
       const context = handlers.get("context");
-      if (!sessionStart || !context) throw new Error("OMP extension did not register required handlers");
+      if (!sessionStart || !context)
+        throw new Error("OMP extension did not register required handlers");
       const ctx = {
         cwd: projectRoot,
         sessionManager: { getSessionId: () => "session/refresh" },
@@ -406,27 +564,63 @@ describe("omp templates", () => {
       };
 
       await sessionStart({}, ctx);
-      const initial = messages.find((message) => message.customType === "trellis-task-context");
+      const initial = messages.find(
+        (message) => message.customType === "trellis-task-context",
+      );
       expect(initial?.content).toContain("old context body");
       expect(initial?.content).not.toContain("created later body");
 
+      // Late task binding: the persisted history does not contain a task message.
+      const positions = [];
+      for (const size of [2, 4]) {
+        const history = Array.from({ length: size }, (_, i) => ({
+          role: "user",
+          content: `turn ${i}`,
+        }));
+        const projection = (await context({ messages: history }, ctx)) as {
+          messages: { customType?: string }[];
+        };
+        positions.push(
+          projection.messages.findIndex(
+            (m) => m.customType === "trellis-task-context",
+          ),
+        );
+      }
+      expect(positions).toEqual([2, 2]);
+
       fs.writeFileSync(referencedFile, "new context body with changed size");
-      fs.writeFileSync(path.join(projectRoot, "docs", "created-later.md"), "created later body");
-      const result = await context(
+      fs.writeFileSync(
+        path.join(projectRoot, "docs", "created-later.md"),
+        "created later body",
+      );
+      const result = (await context(
         {
           messages: [
-            { role: "custom", customType: "trellis-task-context", content: initial?.content },
-            { role: "custom", customType: "trellis-workflow-state", content: "workflow" },
+            {
+              role: "custom",
+              customType: "trellis-task-context",
+              content: initial?.content,
+            },
+            {
+              role: "custom",
+              customType: "trellis-workflow-state",
+              content: "workflow",
+            },
           ],
         },
         ctx,
-      ) as { messages?: { customType?: string; content?: string }[] } | undefined;
+      )) as
+        | { messages?: { customType?: string; content?: string }[] }
+        | undefined;
 
-      const refreshed = result?.messages?.filter(
-        (message) => message.customType === "trellis-task-context",
-      ) ?? [];
+      const refreshed =
+        result?.messages?.filter(
+          (message) => message.customType === "trellis-task-context",
+        ) ?? [];
       expect(refreshed).toHaveLength(1);
-      expect(refreshed[0]?.content).toContain("new context body with changed size");
+      expect(refreshed[0]?.content).toContain(
+        "new context body with changed size",
+      );
       expect(refreshed[0]?.content).toContain("created later body");
       expect(refreshed[0]?.content).not.toContain("old context body");
 
@@ -448,11 +642,17 @@ describe("omp templates", () => {
       );
       const earlierFile = path.join(project.root, "earlier.md");
       fs.writeFileSync(earlierFile, "a".repeat(450));
-      fs.writeFileSync(path.join(project.root, "later.md"), "later content ".repeat(25));
+      fs.writeFileSync(
+        path.join(project.root, "later.md"),
+        "later content ".repeat(25),
+      );
       fs.writeFileSync(
         path.join(project.taskDir, "implement.jsonl"),
         [
-          JSON.stringify({ file: "earlier.md", reason: "earlier budget consumer" }),
+          JSON.stringify({
+            file: "earlier.md",
+            reason: "earlier budget consumer",
+          }),
           JSON.stringify({ file: "later.md", reason: "later candidate" }),
         ].join("\n") + "\n",
       );
@@ -569,8 +769,12 @@ describe("omp templates", () => {
         " ".repeat(1024 * 1024 + 1),
       );
       const context = await runSessionStart(project.root, project.sessionId);
-      expect(context).toContain(".trellis/tasks/08-13-context-limits/implement.jsonl [omitted]");
-      expect(context).toContain("required_read: .trellis/tasks/08-13-context-limits/implement.jsonl");
+      expect(context).toContain(
+        ".trellis/tasks/08-13-context-limits/implement.jsonl [omitted]",
+      );
+      expect(context).toContain(
+        "required_read: .trellis/tasks/08-13-context-limits/implement.jsonl",
+      );
       expect(context).toContain("manifest exceeds 1048576 byte parse limit");
     } finally {
       fs.rmSync(project.root, { recursive: true, force: true });
@@ -584,10 +788,14 @@ describe("omp templates", () => {
         path.join(project.root, ".trellis", "config.yaml"),
         "context_injection:\n  max_file_bytes: 3\n  max_artifact_bytes: 64\n  max_total_bytes: 2000\n",
       );
-      fs.writeFileSync(path.join(project.root, "invalid.md"), Buffer.from([0x61, 0x62, 0x63, 0x80, 0x64]));
+      fs.writeFileSync(
+        path.join(project.root, "invalid.md"),
+        Buffer.from([0x61, 0x62, 0x63, 0x80, 0x64]),
+      );
       fs.writeFileSync(
         path.join(project.taskDir, "implement.jsonl"),
-        JSON.stringify({ file: "invalid.md", reason: "invalid boundary" }) + "\n",
+        JSON.stringify({ file: "invalid.md", reason: "invalid boundary" }) +
+          "\n",
       );
 
       const context = await runSessionStart(project.root, project.sessionId);
@@ -613,7 +821,10 @@ describe("omp templates", () => {
         fs.writeFileSync(path.join(project.root, name), Buffer.from(bytes));
         fs.writeFileSync(
           path.join(project.taskDir, "implement.jsonl"),
-          JSON.stringify({ file: name, reason: "invalid second-byte boundary" }) + "\n",
+          JSON.stringify({
+            file: name,
+            reason: "invalid second-byte boundary",
+          }) + "\n",
         );
 
         const context = await runSessionStart(project.root, project.sessionId);
@@ -635,12 +846,15 @@ describe("omp templates", () => {
       fs.writeFileSync(path.join(project.root, "unicode.md"), "a€tail");
       fs.writeFileSync(
         path.join(project.taskDir, "implement.jsonl"),
-        JSON.stringify({ file: "unicode.md", reason: "unicode boundary" }) + "\n",
+        JSON.stringify({ file: "unicode.md", reason: "unicode boundary" }) +
+          "\n",
       );
 
       const context = await runSessionStart(project.root, project.sessionId);
       expect(context).toContain("unicode.md [truncated]");
-      expect(context).toContain("### unicode.md [truncated]\n\na\n[Trellis: truncated at 3 bytes");
+      expect(context).toContain(
+        "### unicode.md [truncated]\n\na\n[Trellis: truncated at 3 bytes",
+      );
       expect(context).not.toContain("€");
       expect(context).not.toContain("unicode.md [omitted]");
     } finally {
@@ -658,7 +872,10 @@ describe("omp templates", () => {
       fs.writeFileSync(path.join(project.root, "unicode-end.md"), "a€tail");
       fs.writeFileSync(
         path.join(project.taskDir, "implement.jsonl"),
-        JSON.stringify({ file: "unicode-end.md", reason: "unicode end boundary" }) + "\n",
+        JSON.stringify({
+          file: "unicode-end.md",
+          reason: "unicode end boundary",
+        }) + "\n",
       );
 
       const context = await runSessionStart(project.root, project.sessionId);
@@ -684,10 +901,15 @@ describe("omp templates", () => {
         fs.writeFileSync(path.join(project.root, file), "x".repeat(2000));
         rows.push(JSON.stringify({ file, reason: "budget regression" }));
       }
-      fs.writeFileSync(path.join(project.taskDir, "implement.jsonl"), `${rows.join("\n")}\n`);
+      fs.writeFileSync(
+        path.join(project.taskDir, "implement.jsonl"),
+        `${rows.join("\n")}\n`,
+      );
 
       const context = await runSessionStart(project.root, project.sessionId);
-      expect(Buffer.byteLength(context, "utf-8")).toBeLessThanOrEqual(maxTotalBytes);
+      expect(Buffer.byteLength(context, "utf-8")).toBeLessThanOrEqual(
+        maxTotalBytes,
+      );
       const omittedCount = context.match(/\[omitted\]/g)?.length ?? 0;
       expect(omittedCount).toBeGreaterThan(0);
       expect(omittedCount).toBeLessThan(20);

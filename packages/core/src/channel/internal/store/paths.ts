@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 
@@ -15,14 +16,43 @@ export function channelRoot(): string {
   return path.join(os.homedir(), ".trellis", "channels");
 }
 
-/**
- * Derive a per-project bucket name from an absolute cwd, mirroring
- * Claude Code's `~/.claude/projects/<sanitized-cwd>/` convention.
- */
+function projectIdentity(cwd: string): string {
+  const absolute = path.resolve(cwd);
+  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+}
+
+// The original bucket name loses punctuation and Unicode. Only reuse it if
+// every channel's creation record identifies this project. Never move files.
+function ownedLegacyBucket(dir: string, identity: string): boolean {
+  try {
+    let found = false;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+      const fd = fs.openSync(path.join(dir, entry.name, "events.jsonl"), "r");
+      try {
+        const buf = Buffer.alloc(65536);
+        const size = fs.readSync(fd, buf, 0, buf.length, 0);
+        const first = JSON.parse(buf.toString("utf8", 0, size).split("\n", 1)[0]) as { kind?: string; cwd?: string };
+        if (first.kind !== "create" || !first.cwd || !path.isAbsolute(first.cwd) || projectIdentity(first.cwd) !== identity) return false;
+        found = true;
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+    return found;
+  } catch {
+    return false;
+  }
+}
+
+/** Resolve the project bucket used by CLI and SDK channel operations. */
 export function projectKey(cwd: string): string {
-  const abs = path.resolve(cwd);
-  const slashes = abs.replace(/[\\/_]/g, "-");
-  return slashes.replace(/[^A-Za-z0-9.-]/g, "-");
+  const identity = projectIdentity(cwd);
+  const digest = createHash("sha256").update(identity).digest("hex").slice(0, 32);
+  const key = `project_${digest}`;
+  const legacy = path.resolve(cwd).replace(/[^A-Za-z0-9.-]/g, "-");
+  if (fs.existsSync(projectDir(key)) || !fs.existsSync(projectDir(legacy))) return key;
+  return ownedLegacyBucket(projectDir(legacy), identity) ? legacy : key;
 }
 
 /**

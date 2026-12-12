@@ -9,7 +9,7 @@ import {
 } from "../templates/codex/index.js";
 import { ensureDir } from "../utils/file-writer.js";
 import {
-  resolvePlaceholders,
+  resolveProjectHooks,
   resolveAllAsSkillsNeutral,
   resolveBundledSkills,
   collectSkillTemplates,
@@ -177,7 +177,7 @@ export function collectCodexTemplates(): Map<string, string> {
   for (const [k, v] of collectSharedHooks(".codex/hooks", "codex")) {
     files.set(k, v);
   }
-  files.set(".codex/hooks.json", resolvePlaceholders(getHooksConfig()));
+  files.set(".codex/hooks.json", resolveProjectHooks(getHooksConfig()));
   const config = getConfigTemplate();
   files.set(`.codex/${config.targetPath}`, config.content);
 
