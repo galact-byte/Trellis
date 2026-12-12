@@ -18,8 +18,10 @@ The parser is hand-rolled (house pattern, modeled on
 bounded head of each file (16 KiB / 200 lines, whichever ends first). Only
 files whose first line is exactly ``---`` are considered. ``name:`` /
 ``description:`` single-line strings are recognized (description is reused in
-index lines). ``paths:`` accepts both a block list (``- <glob>`` items) and a
-flow sequence (``paths: [a, b]``).
+index lines). ``status: superseded`` or a ``superseded_by:`` target retires a
+spec: its rule was replaced, so it never routes even if its globs still match.
+``paths:`` accepts both a block list (``- <glob>`` items) and a flow sequence
+(``paths: [a, b]``).
 
 The parser is deliberately tolerant — a spec is prose that happens to carry a
 routing hint, not a config file. Unknown keys, unrecognized line shapes and
@@ -91,7 +93,7 @@ HEAD_MAX_LINES = 200
 
 # Recognized frontmatter keys. An opening `---` block that declares none of
 # them is prose under a horizontal rule, not frontmatter.
-_KNOWN_KEYS = ("paths", "name", "description")
+_KNOWN_KEYS = ("paths", "name", "description", "status", "superseded_by")
 
 _GLOB_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(.*)$")
@@ -112,6 +114,7 @@ class SpecFrontmatter:
     paths: tuple[str, ...] | None
     name: str | None
     description: str | None
+    superseded: bool = False
 
 
 @dataclass(frozen=True)
@@ -169,6 +172,7 @@ def parse_spec_frontmatter(head_text: str) -> SpecFrontmatter | None:
     paths: list[str] | None = None
     name: str | None = None
     description: str | None = None
+    superseded = False
     pending_key: str | None = None
     block_indent: int | None = None
     saw_known_key = False
@@ -223,6 +227,10 @@ def parse_spec_frontmatter(head_text: str) -> SpecFrontmatter | None:
                 name = value
             elif key == "description":
                 description = value
+            elif key == "status":
+                superseded = superseded or value.lower() == "superseded"
+            elif key == "superseded_by":
+                superseded = True
             # Unknown scalar keys are tolerated and ignored.
         else:
             pending_key = key
@@ -243,6 +251,7 @@ def parse_spec_frontmatter(head_text: str) -> SpecFrontmatter | None:
         paths=tuple(paths) if paths is not None else None,
         name=name,
         description=description,
+        superseded=superseded,
     )
 
 
@@ -356,6 +365,8 @@ def match_specs_for_file(repo_root: Path, file_path: str | Path) -> list[SpecMat
                 _warn(f"malformed frontmatter in {spec_rel}: {exc}")
                 continue
             if frontmatter is None or not frontmatter.paths:
+                continue
+            if frontmatter.superseded:
                 continue
             for glob in frontmatter.paths:
                 error = validate_glob(glob)

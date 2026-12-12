@@ -4,7 +4,7 @@ description: "Trellis Copilot prompt: Finish Work — survey + archive task + re
 
 # Finish Work
 
-Wrap up the current session: archive the active task (and any other completed-but-unarchived tasks the user wants to clean up) and record the session journal. Code commits are NOT done here — those happen in workflow Phase 3.4 before you invoke this prompt.
+Wrap up the current session: archive the active task (and any other completed-but-unarchived tasks the user wants to clean up) and record a journal entry for the archived work. Code commits are NOT done here — those happen in workflow Phase 3.4 before you invoke this prompt.
 
 **Timing**: After Phase 3.4 (Commit changes) — when the working tree is already clean.
 
@@ -61,6 +61,8 @@ At minimum: the current active task (if any). Plus any extra tasks the user conf
 If there is no active task and the user did not confirm any cleanup archives, skip this step.
 
 ## Step 4: Record session journal
+
+Record a journal entry only when Step 3 archived at least one task. If nothing was archived, stop here: unfinished work stays in its open task and commits, and its journal entry is written when that task is archived.
 
 ```bash
 python3 ./.trellis/scripts/add_session.py \

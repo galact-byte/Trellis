@@ -27,6 +27,8 @@ python3 ./.trellis/scripts/task.py archive <task-name>
 
 ### Step 2: One-Click Add Session
 
+Record a journal entry only when Step 1 archived at least one task. If nothing was archived, stop here: unfinished work stays in its open task and commits, and its journal entry is written when that task is archived.
+
 ```bash
 # Method 1: Simple parameters
 python3 ./.trellis/scripts/add_session.py \

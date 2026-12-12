@@ -733,6 +733,29 @@ for g in ["/abs/path.ts", "a/../b.ts", "src\\\\win.ts", "", "src/app.ts"]:
       expect(miss.stdout.trim()).toBe("");
     });
 
+    it("skips superseded specs silently; the successor still routes", () => {
+      writeSpec(
+        tmp,
+        "old-retries.md",
+        "---\nstatus: superseded\nsuperseded_by: .trellis/spec/retries.md\npaths:\n  - src/net/**\n---\nOld rule\n",
+      );
+      writeSpec(
+        tmp,
+        "legacy-retries.md",
+        "---\nsuperseded_by: .trellis/spec/retries.md\npaths:\n  - src/net/*.ts\n---\nOlder rule\n",
+      );
+      writeSpec(
+        tmp,
+        "retries.md",
+        "---\nstatus: current\npaths:\n  - src/net/**\n---\nCurrent rule\n",
+      );
+
+      const r = runMatch(tmp, "src/net/client.ts");
+      expect(r.status).toBe(0);
+      expect(r.stdout.trim()).toBe(".trellis/spec/retries.md|None");
+      expect(r.stderr).toBe("");
+    });
+
     it("skips an invalid glob with a stderr warning; the file's remaining globs still apply", () => {
       writeSpec(
         tmp,
