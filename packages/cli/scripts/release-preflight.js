@@ -75,7 +75,9 @@ function tagVersionFromEnv() {
   // GITHUB_REF for `push: tags: v*` looks like `refs/tags/v0.6.0-beta.12`.
   // GITHUB_REF_NAME on `release.published` is the tag name.
   const ref = process.env.GITHUB_REF_NAME || process.env.GITHUB_REF || "";
-  const m = ref.match(/(?:refs\/tags\/)?v(\d+\.\d+\.\d+(?:-[A-Za-z0-9.+-]+)?)$/);
+  const m = ref.match(
+    /(?:refs\/tags\/)?v(\d+\.\d+\.\d+(?:-[A-Za-z0-9.+-]+)?)$/,
+  );
   return m ? m[1] : null;
 }
 
@@ -88,29 +90,38 @@ export function computeNpmTag(version) {
 
 export function npmVersionExists(pkgName, version) {
   try {
-    const out = execSync(
-      `npm view ${pkgName}@${version} version --json --registry=https://registry.npmjs.org/`,
-      { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 15_000 },
-    ).trim();
-    if (!out) return false;
-    // npm returns the literal version string for an exact-version match,
-    // and an empty body for unknown versions.
-    return JSON.parse(out) === version;
+    const found = npmViewVersion(`${pkgName}@${version}`);
+    if (found === null) return false;
+    if (found !== version)
+      throw new Error(`Unexpected ${pkgName} version: ${found}`);
+    return true;
   } catch (err) {
     const stderr = err.stderr?.toString() ?? "";
-    if (stderr.includes("E404") || stderr.includes("not found")) return false;
+    if (/\bE404\b/.test(stderr)) return false;
     // Any other npm failure (network, auth) should surface; don't pretend
     // the version doesn't exist, because that would trigger a republish.
     throw err;
   }
 }
 
-function npmViewJSON(args) {
+function npmViewVersion(spec) {
   const out = execSync(
-    `npm view ${args} --json --registry=https://registry.npmjs.org/`,
+    `npm view ${spec} version --json --prefer-online --registry=https://registry.npmjs.org/`,
     { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 15_000 },
   ).trim();
-  return out ? JSON.parse(out) : null;
+  if (!out) return null;
+  // npm 12 may wrap even an exact match in a one-element array.
+  const result = JSON.parse(out);
+  if (typeof result === "string" && result) return result;
+  if (
+    Array.isArray(result) &&
+    result.length === 1 &&
+    typeof result[0] === "string" &&
+    result[0]
+  ) {
+    return result[0];
+  }
+  throw new Error(`Unexpected npm version response for ${spec}: ${out}`);
 }
 
 async function sleep(ms) {
@@ -275,15 +286,15 @@ async function verifyNpm({ packageFilter }) {
 
   for (const pkg of packages) {
     await retry(`${pkg.name}@${v.cliVersion}`, () => {
-      const version = npmViewJSON(`${pkg.name}@${v.cliVersion} version`);
+      const version = npmViewVersion(`${pkg.name}@${v.cliVersion}`);
       if (version !== v.cliVersion) {
-        fail(
+        throw new Error(
           `${pkg.name}@${v.cliVersion} is not visible on the public npm registry.`,
         );
       }
-      const taggedVersion = npmViewJSON(`${pkg.name}@${tag} version`);
+      const taggedVersion = npmViewVersion(`${pkg.name}@${tag}`);
       if (taggedVersion !== v.cliVersion) {
-        fail(
+        throw new Error(
           `${pkg.name}@${tag} resolves to ${taggedVersion ?? "nothing"}, expected ${v.cliVersion}.`,
         );
       }
