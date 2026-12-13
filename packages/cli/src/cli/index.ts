@@ -93,8 +93,54 @@ program
     console.log("使用 trellis init -t <id>，或交互选择上游市场和自定义源。");
   });
 
+const workspaces = program
+  .command("workspace")
+  .description("Manage local project records and external snapshots");
+for (const action of ["init", "list", "status", "sync", "restore"]) {
+  const cmd = workspaces.command(action).option("--json", "Print JSON");
+  if (action !== "list")
+    cmd.option("--project <path>", "Local project directory");
+  if (action === "init" || action === "restore")
+    cmd
+      .option("--root <directory>", "Local snapshot repository")
+      .option("--name <id>", "Snapshot directory name");
+  if (action === "init")
+    cmd
+      .option("--mode <mode>", "project, external or local")
+      .option("--exclude <files...>", "Exclude selected relative paths");
+  if (action === "sync" || action === "restore")
+    cmd.option("--recover", "Roll back interrupted transaction");
+  if (action === "sync" || action === "status")
+    cmd.option("--include <files...>", "Accept reviewed exclusions");
+  if (action === "restore") cmd.option("--apply", "Write missing files");
+  cmd.action(async (options: Record<string, unknown>) => {
+    try {
+      if (action === "restore" && !options.project)
+        throw new Error("Specify --project for restore");
+      const { workspace } = await import("../commands/workspace.js");
+      const result = workspace(action, options);
+      if (options.json) console.log(JSON.stringify(result));
+      else {
+        console.log(`Workspace: ${result.mode}`);
+        for (const entry of result.projects ?? [])
+          console.log(entry.mode, entry.project, entry.mirror ?? "");
+        for (const key of ["writes", "moves", "excluded", "conflicts"] as const)
+          for (const item of result[key]) console.log(`${key}: ${item}`);
+        if (action === "restore" && !options.apply && !options.recover)
+          console.log("Preview only. Use --apply to restore missing files.");
+      }
+      if (result.conflicts.length) process.exitCode = 1;
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : error);
+      process.exitCode = 1;
+    }
+  });
+}
 program
   .command("init")
+  .option("--workspace-mode <mode>", "project (default), local or external")
+  .option("--workspace-root <directory>", "Local snapshot repository")
+  .option("--workspace-name <id>", "Snapshot directory name")
   .description("Initialize trellis in the current project")
   .option("--cursor", "Include Cursor commands")
   .option("--claude", "Include Claude Code commands")

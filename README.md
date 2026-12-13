@@ -71,6 +71,27 @@ trellis init --pi -t market:python-cli --workflow market-tdd
 3. **实现与检查。** 实现在主会话完成，按规范跑 lint、类型检查和测试；检查时逐条对照 `prd.md` 的验收标准，列出已满足和未满足的项及证据。
 4. **收尾。** 运行 finish-work（Claude Code 为 `/trellis:finish-work`，Pi 为 `/trellis-finish-work`）。本次归档了任务时才写工作日志；做出了新的规则约定时，AI 用 update-spec 直接修改对应规范。
 
+## 单独保存项目记录（开发版）
+
+默认的 `project` 模式沿用项目现有的 Git 和自动提交设置。如果你向上游提交代码，或者几个仓库共用一套规范，可以把开发记录保存在另一个本地目录。`external` 和 `local` 都会停止归档、写日志时的自动提交；`local` 不创建快照。切换模式不会改写 `.gitignore`，也不会阻止你手动提交文件。
+
+新项目运行 `trellis init` 时可以选择模式；非交互初始化可加 `--workspace-mode external --workspace-root ../records --workspace-name demo`。已有项目先更新脚本，再在项目根目录运行：
+
+```bash
+trellis workspace init --mode external --root ../records --name demo
+trellis workspace list
+trellis workspace status --json
+trellis workspace sync
+```
+
+快照保存在 `../records/demo/`。同步只写本地，不执行 Git 操作。它会保存配置、工作流、Markdown 规范、任务元数据、需求、设计、实施计划、上下文清单和开发日志，不收集原始日志、截图和运行时数据。只支持不超过 1 MiB 的 UTF-8 文件。上传前请自行检查内容，敏感信息筛查不能替代人工审核。
+
+- 第一次关联已有快照时，只在项目中存在的文件会列入 `excluded`。确认内容后，可用 `trellis workspace status --include spec/example.md` 预览，再用 `trellis workspace sync --include spec/example.md` 纳入。新建快照时可用 `workspace init` 的 `--exclude` 指定排除路径，路径相对于 `.trellis/`。
+- 如果两边内容冲突或文件意外消失，同步会停止。请先备份并核对差异，手动合并至两端一致，再执行同步。正常归档会迁移已纳管的任务文件，不会移走未知附件。
+- 换机后先取得快照，在目标项目初始化脚本。执行 `trellis workspace restore --root ../records --name demo --project ./demo` 预览；加 `--apply` 只补缺失文件。遇到同名不同内容时先处理冲突，再恢复并重新关联。
+- 关联、基线和事务记录仅保存在当前用户的 `~/.trellis/`。操作中断后，先检查事务文件和锁，确认没有任务运行，再给原 `sync` 或 `restore` 命令加 `--recover` 回滚。不要同时用其他工具写同一快照。
+- `trellis workspace init --mode local` 切为仅本机，`trellis workspace init --mode project` 恢复项目原有策略。两者都保留已有快照。
+
 ## 规范
 
 规范是 `.trellis/spec/` 下的 Markdown 文件。在文件头声明适用路径后，Claude Code、Codex、OpenCode 和 Pi 会在编辑匹配文件时自动注入这份规范：

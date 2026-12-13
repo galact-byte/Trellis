@@ -29,6 +29,7 @@ from .config import (
     get_dispatch_mode,
     get_packages,
     get_session_auto_commit,
+    skip_workspace_commit,
     is_monorepo,
     resolve_package,
     validate_package,
@@ -1521,6 +1522,8 @@ def _auto_commit_archive(
     set to ``false``, this function returns immediately without
     touching git (the archive directory move on disk is unaffected).
     """
+    if skip_workspace_commit(repo_root):
+        return True
     if not get_session_auto_commit(repo_root):
         print(
             "[OK] session_auto_commit: false — skipping git stage/commit.",

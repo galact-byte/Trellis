@@ -931,6 +931,9 @@ async function maybePromptStatuslineOptIn(
 }
 
 interface InitOptions {
+  workspaceMode?: string;
+  workspaceRoot?: string;
+  workspaceName?: string;
   cursor?: boolean;
   claude?: boolean;
   opencode?: boolean;
@@ -1048,6 +1051,41 @@ export async function init(options: InitOptions): Promise<void> {
 
   const cwd = process.cwd();
   const isFirstInit = !fs.existsSync(path.join(cwd, DIR_NAMES.WORKFLOW));
+  let {
+    workspaceMode: mode,
+    workspaceName: name,
+    workspaceRoot: root,
+  } = options;
+  const interactive = !options.yes && process.stdin.isTTY;
+  if (!mode && isFirstInit && interactive) {
+    ({ mode } = await inquirer.prompt<{ mode: string }>([
+      {
+        type: "list",
+        name: "mode",
+        message: "Manage Trellis records:",
+        choices: ["project", "external", "local"],
+      },
+    ]));
+  }
+  if (mode === "external" && interactive) {
+    if (!root)
+      ({ root } = await inquirer.prompt<{ root: string }>([
+        { type: "input", name: "root", message: "Local snapshot repository:" },
+      ]));
+    if (!name)
+      ({ name } = await inquirer.prompt<{ name: string }>([
+        {
+          type: "input",
+          name: "name",
+          message: "Snapshot name:",
+          default: path.basename(cwd),
+        },
+      ]));
+  }
+  if (mode || name || root) {
+    const { validateMode } = await import("./workspace.js");
+    validateMode(cwd, { mode, name, root });
+  }
   // Captured here (before createWorkflowStructure + init_developer run) so
   // the three-branch dispatch at the bottom can tell "fresh clone joiner"
   // (.trellis/ exists, .developer missing) apart from "creator first init".
@@ -2068,6 +2106,14 @@ export async function init(options: InitOptions): Promise<void> {
         );
       }
     }
+  }
+  if (mode && (!isFirstInit || mode !== "project")) {
+    const { workspace } = await import("./workspace.js");
+    const preview = workspace("init", { mode, name, root, project: cwd });
+    if (preview.conflicts.length)
+      throw new Error(
+        "Workspace bound with conflicts; run trellis workspace status",
+      );
   }
 }
 

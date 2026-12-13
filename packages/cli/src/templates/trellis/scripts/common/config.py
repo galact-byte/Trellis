@@ -7,6 +7,8 @@ Reads settings from .trellis/config.yaml with sensible defaults.
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 from pathlib import Path
 
@@ -114,6 +116,26 @@ def get_max_journal_lines(repo_root: Path | None = None) -> int:
         return int(value)
     except (ValueError, TypeError):
         return DEFAULT_MAX_JOURNAL_LINES
+
+
+def skip_workspace_commit(repo_root: Path, *, notify: bool = True) -> bool:
+    """Keep machine-local bindings out of shared project configuration."""
+    registry = Path.home() / '.trellis' / 'workspaces.json'
+    try:
+        entries = json.loads(registry.read_text(encoding='utf-8'))
+        root = os.path.normcase(str(repo_root.resolve()))
+        for entry in entries:
+            if os.path.normcase(entry['project']) != root:
+                continue
+            if notify and entry['mode'] == 'external':
+                print('[OK] External workspace: run trellis workspace status before sync.', file=sys.stderr)
+            return True
+        return False
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, KeyError, TypeError):
+        print('[WARN] Invalid workspace registry; skipping automatic commit.', file=sys.stderr)
+        return True
 
 
 def get_session_auto_commit(repo_root: Path | None = None) -> bool:
