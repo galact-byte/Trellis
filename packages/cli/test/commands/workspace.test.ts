@@ -44,8 +44,9 @@ describe("external workspaces", () => {
     const scripts = path.resolve("src/templates/trellis/scripts");
     const probe = (): string =>
       execFileSync(
-        "python3",
+        process.execPath,
         [
+          path.join(scripts, "python.cjs"),
           "-B",
           "-c",
           `import sys
@@ -148,7 +149,7 @@ print(skip_workspace_commit(root,notify=False),get_session_auto_commit(root))`,
     expect(run("sync").excluded).toContain("tasks/t/prd.md");
     expect(fs.existsSync(path.join(mirror, "tasks"))).toBe(false);
   });
-  it("rejects overlapping paths, links, invalid names and sensitive content", () => {
+  it("rejects overlapping paths, invalid names and sensitive content", () => {
     for (const name of ["..", "a/b", "CON", "x:foo"])
       expect(() => run("init", { mode: "external", root, name })).toThrow();
     expect(() =>
@@ -157,7 +158,9 @@ print(skip_workspace_commit(root,notify=False),get_session_auto_commit(root))`,
     bind();
     write(source, "spec/x.md", "password: " + "x".repeat(20));
     expect(() => run("sync")).toThrow(/sensitive/i);
-    fs.rmSync(path.join(source, "spec"), { recursive: true });
+  });
+  it("rejects a linked spec directory in a fresh workspace", () => {
+    bind();
     fs.symlinkSync(tmp, path.join(source, "spec"), "junction");
     expect(() => run("sync")).toThrow(/link/i);
   });
@@ -214,8 +217,98 @@ print(skip_workspace_commit(root,notify=False),get_session_auto_commit(root))`,
     );
     expect(() => run("sync")).toThrow(/Interrupted/);
     expect(() => run("status")).toThrow(/Interrupted/);
+    expect(() => run("sync", { recover: true })).toThrow(/ownership/i);
+    expect(read(mirror, key)).toBe("partial");
+    expect(fs.existsSync(path.join(home, "workspace.pending.json"))).toBe(true);
+  });
+  it.each(["sync", "restore"])(
+    "%s preserves a concurrent identical file at a v1 pre-write cursor",
+    (command) => {
+      bind();
+      const dir = command === "sync" ? mirror : source;
+      const key = "spec/other.md";
+      const home = path.join(tmp, ".trellis");
+      const journal = "workspace.pending.json";
+      write(
+        home,
+        journal,
+        JSON.stringify({
+          version: 1,
+          dir,
+          changes: [
+            {
+              key,
+              before: null,
+              after: Buffer.from("same").toString("base64"),
+            },
+          ],
+        }),
+      );
+      write(home, journal + ".progress", "1");
+      write(dir, key, "same");
+      const recover = () => run(command, { root, name: "demo", recover: true });
+      expect(recover).toThrow(/ownership/i);
+      expect(read(dir, key)).toBe("same");
+      fs.unlinkSync(path.join(dir, key));
+      recover();
+      recover();
+      expect(fs.existsSync(path.join(home, journal))).toBe(false);
+    },
+  );
+  it.each(["before-receipt", "confirmed", "replaced"])(
+    "recovers a real interrupted write: %s",
+    (stage) => {
+      bind();
+      const home = path.join(tmp, ".trellis");
+      const journal = "workspace.pending.json";
+      const rename = fs.renameSync;
+      let written = false;
+      const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+        if (String(to).endsWith("config.yaml")) written = true;
+        if (written && String(to).endsWith(".progress")) {
+          if (stage !== "before-receipt") rename(from, to);
+          throw new Error("interrupted");
+        }
+        rename(from, to);
+      });
+      const unlink = fs.unlinkSync;
+      const stop = vi.spyOn(fs, "unlinkSync").mockImplementation((file) => {
+        if (String(file).endsWith("config.yaml"))
+          throw new Error("interrupted rollback");
+        unlink(file);
+      });
+      expect(() => run("sync")).toThrow(/interrupted rollback/);
+      spy.mockRestore();
+      stop.mockRestore();
+      const file = path.join(mirror, "config.yaml");
+      if (stage === "replaced") {
+        fs.renameSync(file, file + ".old");
+        write(mirror, "config.yaml", read(source, "config.yaml"));
+      }
+      const recover = () => run("sync", { recover: true });
+      if (stage === "confirmed") {
+        recover();
+        expect(fs.existsSync(file)).toBe(false);
+      } else {
+        expect(recover).toThrow(/ownership/i);
+        expect(read(mirror, "config.yaml")).toBe(read(source, "config.yaml"));
+        expect(read(home, journal)).toContain('"version":2');
+      }
+    },
+  );
+  it("does not revert the snapshot after the registry commit if cleanup fails", () => {
+    bind();
+    const unlink = fs.unlinkSync;
+    const spy = vi.spyOn(fs, "unlinkSync").mockImplementation((file) => {
+      if (String(file).endsWith("workspace.pending.json"))
+        throw new Error("interrupted cleanup");
+      unlink(file);
+    });
+    expect(() => run("sync")).toThrow(/interrupted cleanup/);
+    spy.mockRestore();
     run("sync", { recover: true });
-    expect(fs.existsSync(path.join(mirror, key))).toBe(false);
+    expect(read(mirror, "config.yaml")).toBe(read(source, "config.yaml"));
+    expect(run("status").conflicts).toEqual([]);
   });
   it("rejects cross-device divergent content before any writes", () => {
     bind();

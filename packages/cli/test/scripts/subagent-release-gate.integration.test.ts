@@ -8,7 +8,7 @@
  * to the main session. A parallel batch cannot be seen from a single hook
  * call, so it is not a release condition here.
  *
- * Runs the real hook script end to end with a real `python3`.
+ * Runs the real hook script end to end through the shipped Python launcher.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -30,14 +30,24 @@ const HOOK_PATH = path.resolve(
 const TASK = "12-11-gate-demo";
 const CONTEXT_ID = "gate-ctx";
 
-function hasPython(): boolean {
+const launcher = path.join(TEMPLATE_SCRIPTS, "python.cjs");
+// Resolve once: spawning Node and probing again for every transcript is expensive.
+function resolveInterpreter(): string {
   try {
-    execFileSync("python3", ["--version"], { stdio: "ignore" });
-    return true;
+    return execFileSync(
+      process.execPath,
+      [
+        launcher,
+        "-c",
+        "import sys;print(sys.executable if sys.version_info.major == 3 else '')",
+      ],
+      { encoding: "utf8" },
+    ).trim();
   } catch {
-    return false;
+    return "";
   }
 }
+const python = resolveInterpreter();
 
 function hostEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
@@ -54,7 +64,7 @@ interface HookResult {
   json: Record<string, unknown> | null;
 }
 
-describe.skipIf(!hasPython())(
+describe.skipIf(!python)(
   "inject-subagent-context.py: sub-agent release gate",
   () => {
     let repo: string;
@@ -91,7 +101,7 @@ describe.skipIf(!hasPython())(
         ...(opts.transcript ? { transcript_path: opts.transcript } : {}),
         ...(opts.extra ?? {}),
       };
-      const r = spawnSync("python3", [HOOK_PATH], {
+      const r = spawnSync(python, ["-X", "utf8", HOOK_PATH], {
         cwd: repo,
         input: JSON.stringify(payload),
         encoding: "utf-8",
@@ -140,8 +150,14 @@ describe.skipIf(!hasPython())(
       });
       fs.writeFileSync(path.join(trellis, ".developer"), "name=tester\n");
       const start = spawnSync(
-        "python3",
-        [path.join(".trellis", "scripts", "task.py"), "start", TASK],
+        python,
+        [
+          "-X",
+          "utf8",
+          path.join(".trellis", "scripts", "task.py"),
+          "start",
+          TASK,
+        ],
         { cwd: repo, encoding: "utf-8", env: hostEnv({}) },
       );
       expect(start.status, start.stderr).toBe(0);

@@ -1,0 +1,2 @@
+{"file":".trellis/spec/cli/backend/commands-workspace.md","reason":"工作区事务和恢复契约"}
+{"file":".trellis/spec/cli/backend/filesystem-safety.md","reason":"原子写入和归属验证"}

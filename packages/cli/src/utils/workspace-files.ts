@@ -142,34 +142,116 @@ function apply(
   if (readCurrent(file) !== next)
     throw new Error(`Verification failed: ${key}`);
 }
-export function rollback(dir: string, changes: Change[]): void {
-  for (const change of [...changes].reverse()) apply(dir, change, true);
+interface Progress {
+  receipts: string[];
+  commit?: string;
+}
+
+function identity(file: string): string {
+  safePath(file);
+  const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+  return stat
+    ? `${stat.dev}:${stat.ino}:${stat.birthtimeNs}:${stat.ctimeNs}`
+    : "absent";
+}
+
+function rollback(dir: string, changes: Change[], receipts: string[]): void {
+  const owned = changes.filter(({ key, before, after }, i) => {
+    if (!selected(key)) throw new Error("Invalid transaction path");
+    key.split("/").forEach(segment);
+    const file = path.join(dir, key);
+    const current = readCurrent(file);
+    if (current === before) return false;
+    if (current !== after || receipts[i] !== identity(file))
+      throw new Error(
+        `Cannot confirm ownership: ${key}. Preserve the journal and reconcile manually.`,
+      );
+    return true;
+  });
+  for (const change of owned.reverse()) apply(dir, change, true);
+}
+
+export function recoverTransaction(
+  dir: string,
+  journal: string,
+  registry: string,
+): void {
+  if (!fs.existsSync(journal)) return;
+  const pending = JSON.parse(fs.readFileSync(journal, "utf8")) as {
+    version?: number;
+    dir?: string;
+    target?: string;
+    changes: Change[];
+  };
+  const { version, changes } = pending;
+  if ((version === 2 ? pending.target : pending.dir) !== dir)
+    throw new Error("Different transaction target");
+  const progress = journal + ".progress";
+  safePath(progress);
+  if (version === 2) {
+    const state = JSON.parse(fs.readFileSync(progress, "utf8")) as Progress;
+    if (
+      !Array.isArray(state.receipts) ||
+      state.receipts.length > changes.length
+    )
+      throw new Error("Invalid transaction progress");
+    // Registry replacement is the sync commit point. Restore commits on verification.
+    if (
+      state.commit !== "verified" &&
+      (!state.commit || digest(fs.readFileSync(registry)) !== state.commit)
+    )
+      rollback(dir, changes, state.receipts);
+  } else {
+    if (version !== undefined && version !== 1)
+      throw new Error("Unknown transaction version");
+    // Old cursors were advanced before writes, so they cannot prove ownership.
+    const count =
+      version === 1
+        ? Number(fs.readFileSync(progress, "utf8") || NaN)
+        : changes.length;
+    if (!Number.isSafeInteger(count) || count < 0 || count > changes.length)
+      throw new Error("Invalid transaction progress");
+    rollback(dir, changes.slice(0, count), []);
+  }
+  fs.unlinkSync(journal);
+  if (version !== undefined) fs.unlinkSync(progress);
 }
 export function transact(
   dir: string,
   changes: Change[],
   journal: string,
-  finish: () => void,
+  registry: string,
+  finish: () => string | undefined,
 ): void {
   if (!changes.length) {
-    finish();
+    const data = finish();
+    if (data) writeFileAtomic(registry, data);
     return;
   }
   const progress = journal + ".progress";
   safePath(progress);
-  // Keep one backup and advance a small cursor rather than rewriting the batch.
-  writeFileAtomic(progress, "0");
-  writeFileAtomic(journal, JSON.stringify({ dir, changes, version: 1 }));
-  const completed: Change[] = [];
+  const state: Progress = { receipts: [] };
+  const checkpoint = (): void =>
+    writeFileAtomic(progress, JSON.stringify(state));
+  checkpoint();
+  // Omit legacy 'dir' so older clients cannot treat v2 as a completed batch.
+  writeFileAtomic(
+    journal,
+    JSON.stringify({ target: dir, changes, version: 2 }),
+  );
   try {
     for (const change of changes) {
-      writeFileAtomic(progress, String(completed.length + 1));
-      apply(dir, change, false, () => completed.push(change));
+      apply(dir, change, false, () =>
+        state.receipts.push(identity(path.join(dir, change.key))),
+      );
+      checkpoint();
     }
-    finish();
+    const data = finish();
+    state.commit = data ? digest(data) : "verified";
+    checkpoint();
+    if (data) writeFileAtomic(registry, data);
   } catch (error) {
-    writeFileAtomic(progress, String(completed.length));
-    rollback(dir, completed);
+    rollback(dir, changes.slice(0, state.receipts.length), state.receipts);
     fs.unlinkSync(journal);
     fs.unlinkSync(progress);
     throw error;

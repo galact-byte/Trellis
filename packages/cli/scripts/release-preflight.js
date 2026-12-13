@@ -40,7 +40,7 @@
  * version/tag mismatch. Version equality is checked first; npm existence
  * decides per-package skip.
  */
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -238,11 +238,14 @@ function verifyPackedCli() {
   const tmp = fs.mkdtempSync(path.join(REPO_ROOT, ".pack-verify-"));
   let packed;
   try {
-    const out = execSync(`pnpm pack --pack-destination ${tmp}`, {
-      cwd: path.join(REPO_ROOT, "packages/cli"),
-      encoding: "utf-8",
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const out = execSync(
+      `pnpm pack --pack-destination ../../${path.basename(tmp)}`,
+      {
+        cwd: path.join(REPO_ROOT, "packages/cli"),
+        encoding: "utf-8",
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    );
     // pnpm prints the resulting tarball path on its last non-empty line.
     const last = out.trim().split("\n").filter(Boolean).pop() || "";
     packed = last.startsWith("/") ? last : path.join(tmp, last);
@@ -254,9 +257,15 @@ function verifyPackedCli() {
     }
     const extractDir = path.join(tmp, "extract");
     fs.mkdirSync(extractDir);
-    execSync(`tar -xzf ${packed} -C ${extractDir} package/package.json`, {
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    // GNU tar treats drive letters as remote hosts. Keep both paths relative.
+    execFileSync(
+      "tar",
+      ["-xzf", path.basename(packed), "-C", "extract", "package/package.json"],
+      {
+        cwd: tmp,
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    );
     const packedPkg = readJSON(path.join(extractDir, "package/package.json"));
     const dep = packedPkg.dependencies?.["@galact-byte/trellis-core"];
     if (!dep) {

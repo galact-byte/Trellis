@@ -6,13 +6,12 @@ import { writeFileAtomic } from "../utils/atomic-write.js";
 import {
   fold,
   hashes,
-  rollback,
+  recoverTransaction,
   safePath,
   scan,
   segment,
   transact,
   validateContent,
-  type Change,
   type Files,
 } from "../utils/workspace-files.js";
 
@@ -235,10 +234,15 @@ export function workspace(command: string, options: Options = {}): Result {
           throw new Error("Workspace already bound or overlapping");
       }
     }
-    const save = (binding?: Binding): void => {
+    const serialize = (binding?: Binding): string | undefined => {
       const list = binding ? [...others, binding] : others;
-      if (!isDeepStrictEqual(list, bindings))
-        writeFileAtomic(registry, JSON.stringify(list, null, 2) + "\n");
+      return isDeepStrictEqual(list, bindings)
+        ? undefined
+        : JSON.stringify(list, null, 2) + "\n";
+    };
+    const save = (binding?: Binding): void => {
+      const data = serialize(binding);
+      if (data) writeFileAtomic(registry, data);
     };
     if (command === "list")
       return {
@@ -325,30 +329,7 @@ export function workspace(command: string, options: Options = {}): Result {
     const targetDir = restore ? local : mirror,
       srcDir = restore ? mirror : local;
     if (options.recover && journal) {
-      if (fs.existsSync(journal)) {
-        const pending = JSON.parse(fs.readFileSync(journal, "utf8")) as {
-          dir: string;
-          changes: Change[];
-          version?: number;
-        };
-        if (pending.dir !== targetDir)
-          throw new Error("Different transaction target");
-        const progress = journal + ".progress";
-        safePath(progress);
-        const count =
-          pending.version === 1
-            ? Number(fs.readFileSync(progress, "utf8"))
-            : pending.changes.length;
-        if (
-          !Number.isSafeInteger(count) ||
-          count < 0 ||
-          count > pending.changes.length
-        )
-          throw new Error("Invalid transaction progress");
-        rollback(targetDir, pending.changes.slice(0, count));
-        fs.unlinkSync(journal);
-        if (pending.version === 1) fs.unlinkSync(progress);
-      }
+      recoverTransaction(targetDir, journal, registry);
       return empty("recovered");
     }
     const binding: Binding =
@@ -376,7 +357,7 @@ export function workspace(command: string, options: Options = {}): Result {
       after: src.get(key)?.toString("base64") ?? null,
     }));
     const base = hashes(src);
-    transact(targetDir, changes, journal, () => {
+    transact(targetDir, changes, journal, registry, () => {
       if (
         !isDeepStrictEqual(base, hashes(filter(scan(srcDir), result.excluded)))
       )
@@ -392,7 +373,8 @@ export function workspace(command: string, options: Options = {}): Result {
         (!isDeepStrictEqual(base, binding.base) ||
           !isDeepStrictEqual(result.excluded, binding.excluded))
       )
-        save({ ...binding, base, excluded: result.excluded });
+        return serialize({ ...binding, base, excluded: result.excluded });
+      return undefined;
     });
     return result;
   };
