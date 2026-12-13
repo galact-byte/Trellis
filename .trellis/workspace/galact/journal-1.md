@@ -64,3 +64,30 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 3: 工作区恢复与发布前验证
+<!-- trellis-session: v=2 fp=3d89568ba8e13cbc -->
+
+**Date**: 2026-12-13
+**Task**: 工作区恢复与发布前验证
+**Package**: cli
+**Branch**: `main`
+
+### Summary
+
+中断恢复核对实际写入凭据和提交状态，修正 Windows 打包路径与宿主测试隔离。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `e83d40dc` | fix(workspace): 修复中断恢复文件归属判定、Windows 打包及测试隔离 |
+
+### Testing
+
+- [OK] CLI 2286 项、Core 528 项通过，48 项跳过。五平台隔离升级及同步通过。
+
+### Status
+
+[OK] **Completed**
