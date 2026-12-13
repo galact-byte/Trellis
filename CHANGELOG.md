@@ -1,5 +1,35 @@
 # 更新日志
 
+## 0.10.0（2026-12-13）
+
+### 把工作记录和项目代码分开管理
+
+给上游项目提 PR 时，个人任务记录不一定适合跟着代码提交。现在可以把规范、任务文档和开发日志同步到单独的目录，多个项目也可以共用一个工作记录仓库。项目里的 `.trellis/` 仍在原处，原有项目默认沿用之前的管理方式。
+
+在项目根目录运行以下命令，将记录同步到相邻的 `records` 目录。把 `demo` 换成项目名：
+
+```bash
+trellis workspace init --mode external --root ../records --name demo
+trellis workspace status
+trellis workspace sync
+```
+
+同步只写入本地快照，不会自动推送。换机时，`trellis workspace restore` 默认先预览，加 `--apply` 才会补齐缺失文件。遇到同名文件内容不同，或中断后无法确认文件归属时，Trellis 会停下来让你核对。
+
+如果记录只需留在本机，可选 `local` 模式。`external` 和 `local` 都会停用归档和写开发日志时的自动提交，但不会改变 Git 已经跟踪的文件。
+
+### 从 0.9.0 升级
+
+```bash
+npm install -g @galact-byte/trellis@0.10.0
+trellis update --dry-run
+trellis update
+```
+
+请在项目根目录更新脚本后再启用新模式。已有自定义脚本的项目，请核对更新提示并合并需要保留的修改。
+
+[完整变更](https://github.com/galact-byte/Trellis/compare/v0.9.0...v0.10.0)
+
 ## 0.9.0（2026-12-13）
 
 ### 从模板开始新项目
