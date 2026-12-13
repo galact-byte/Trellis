@@ -26,8 +26,10 @@ from __future__ import annotations
 import warnings
 warnings.filterwarnings("ignore")
 
+import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -74,16 +76,15 @@ AGENTS_ALL = (AGENT_IMPLEMENT, AGENT_CHECK, AGENT_RESEARCH)
 
 def find_repo_root(start_path: str) -> str | None:
     """
-    Find git repo root from start_path upwards
+    Find the workspace even when a nested package has its own Git repository.
 
     Returns:
         Repo root path, or None if not found
     """
     current = Path(start_path).resolve()
-    while current != current.parent:
-        if (current / ".git").exists():
-            return str(current)
-        current = current.parent
+    for candidate in (current, *current.parents):
+        if (candidate / ".trellis").is_dir():
+            return str(candidate)
     return None
 
 
@@ -793,7 +794,7 @@ def get_research_context(repo_root: str, task_dir: str | None) -> str:
 {spec_tree}
 ```
 
-To get structured package info, run: `python3 ./{DIR_WORKFLOW}/scripts/get_context.py --mode packages`
+To get structured package info, run: `python ./{DIR_WORKFLOW}/scripts/get_context.py --mode packages`
 
 ## Search Tips
 
@@ -855,7 +856,7 @@ You are a documenter, not a reviewer.
 - Suggest improvements
 - Criticize implementation
 - Recommend refactoring
-- Modify any files
+- Modify files outside the current task's research/ directory. When a task is active, save the report under its research/ directory; otherwise return it in the reply.
 
 ## Report Format
 
@@ -1090,14 +1091,165 @@ def _parse_hook_input(input_data: dict) -> tuple[str, str, dict]:
     return "", "", tool_input
 
 
+# =============================================================================
+# Sub-agent release gate (Claude Code)
+#
+# Mirrors the gate in the Pi/omp extensions. A registered Task/Agent tool is a
+# standing invitation, so each Trellis dispatch is decided here: released for
+# a check on a task that has design.md, or when the user's latest message asks
+# for a sub-agent. A parallel batch is not visible from one hook call, so it is
+# not a release condition on hook hosts. Other hosts keep their old behaviour
+# because their deny formats and transcript layouts are not verified.
+# =============================================================================
+
+SUBAGENT_REQUEST_RE = re.compile(
+    r"(?:^|请|帮我|需要|这次|可以|把\s*check\s*|[，。；！\n])\s*(?:使用|用|派发|派给|派|让|开|启动|调用|交给)\s*(?:一个|多个|两个)?\s*(?:子代理|子智能体|sub-?agents?|trellis_subagent|trellis-(?:implement|check|research))"
+    r"|(?:^|请|帮我|需要|这次)\s*并行(?:处理|执行|完成|跑|检查)"
+    r"|(?:^|[.!;\n]|\bplease)\s*(?:use|dispatch|spawn|delegate to)\s+(?:(?:a|an|the|two)\s+)?sub-?agents?\b",
+    re.IGNORECASE,
+)
+REVIEW_REQUEST_RE = re.compile(
+    r"(?:^|请|帮我|需要|这次)\s*(?:安排|进行)?(?:一次)?\s*独立(?:审查|检查|审核|复核)|(?:^|[.!;\n]|\bplease)\s*(?:review independently|(?:(?:do|perform|request) an? )?independent review)\b",
+    re.IGNORECASE,
+)
+SUBAGENT_REFUSAL_RE = re.compile(
+    r"(?:子代理|子智能体|独立(?:审查|检查|审核|复核)|并行|sub-?agents?|independent review)[^。！？.!?\n]{0,60}[?？]|(?:子代理|子智能体|独立审查|并行)\s*(?:不要|不用|禁止|别|[?？])|(?:不要|别|不用|不使用|不允许|不派|没让|没有让|又在|不需要|无需|不必|禁止|不许|不准|为什么|怎么|为何)[^。！？\n]{0,24}(?:子代理|子智能体|sub-?agents?|trellis[_-]|并行|独立(?:审查|检查|审核|复核))"
+    r"|(?:子代理|子智能体|sub-?agents?)\s*(?:有什么|是什么|有何|干什么)"
+    r"|\b(?:do not|did not|didn['’]?t|don['’]?t|never|no|without|why)\b[^.\n]{0,40}\b(?:sub-?agents?|parallel|independent(?:ly)?)\b",
+    re.IGNORECASE,
+)
+SUBAGENT_NOT_RELEASED = (
+    "Trellis did not release a sub-agent for this call. Sub-agents are released only for: "
+    "(1) one automatic trellis-check on an in_progress task with design.md, "
+    "(2) an explicit request in the user's latest message.\n\n"
+    "Do this work in the main session instead. For a check, review the changes yourself "
+    "and label the result 「自检」 (self-check)."
+)
+TRANSCRIPT_TAIL_BYTES = 262144
+
+
+def user_requests_subagent(text: str) -> bool:
+    if not text:
+        return False
+    return bool(SUBAGENT_REQUEST_RE.search(text)) and not SUBAGENT_REFUSAL_RE.search(text)
+
+
+def _user_text(entry: Any) -> str | None:
+    """Text of a real user prompt line, or None for tool results and meta lines."""
+    if not isinstance(entry, dict) or entry.get("type") != "user" or entry.get("isMeta"):
+        return None
+    message = entry.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return None
+    texts = [
+        block.get("text", "")
+        for block in content
+        if isinstance(block, dict) and block.get("type") == "text"
+    ]
+    return "\n".join(t for t in texts if isinstance(t, str)) if texts else None
+
+
+def last_user_prompt(transcript_path: str) -> str:
+    """Latest user prompt in a Claude Code transcript; empty when unreadable."""
+    try:
+        with open(transcript_path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - TRANSCRIPT_TAIL_BYTES))
+            tail = fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+    for line in reversed(tail.splitlines()):
+        try:
+            text = _user_text(json.loads(line))
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if text is not None:
+            return text
+    return ""
+
+
+def _claim_design_check(repo_root: str, task_dir: str) -> bool:
+    """Reserve one automatic check across Claude, Pi and OMP processes."""
+    try:
+        root = Path(repo_root).resolve()
+        directory = (root / task_dir).resolve()
+        relative = directory.relative_to(root).as_posix()
+        task = json.loads((directory / "task.json").read_text(encoding="utf-8"))
+        if not isinstance(task, dict) or task.get("status") != "in_progress":
+            return False
+        if not (directory / "design.md").is_file():
+            return False
+        key = hashlib.sha256(relative.encode("utf-8")).hexdigest()[:24]
+        (root / DIR_WORKFLOW / ".runtime" / f"design-check-{key}").mkdir()
+        return True
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+def subagent_block_reason(
+    input_data: dict, subagent_type: str, repo_root: str, task_dir: str | None
+) -> str | None:
+    """Deny reason for an unreleased Claude Code dispatch, else None."""
+    if _detect_platform(input_data) != "claude" or input_data.get("agent_id"):
+        return None
+    try:
+        from common.config import get_dispatch_mode  # type: ignore[import-not-found]
+    except ImportError:
+        return SUBAGENT_NOT_RELEASED
+
+    if get_dispatch_mode(Path(repo_root)) == "inline":
+        return "dispatch_mode: inline — work in the main session."
+    transcript = input_data.get("transcript_path")
+    prompt = last_user_prompt(transcript) if isinstance(transcript, str) else ""
+    if SUBAGENT_REFUSAL_RE.search(prompt):
+        return SUBAGENT_NOT_RELEASED
+    if user_requests_subagent(prompt):
+        return None
+    if subagent_type == AGENT_CHECK:
+        if REVIEW_REQUEST_RE.search(prompt):
+            return None
+        if task_dir and _claim_design_check(repo_root, task_dir):
+            return None
+    return SUBAGENT_NOT_RELEASED
+
+
+def _read_input() -> dict:
+    # Hosts may keep stdin open even when they have no payload.
+    import queue
+    import threading
+    result = queue.Queue(maxsize=1)
+
+    def read() -> None:
+        try:
+            data = bytearray()
+            while chunk := os.read(sys.stdin.fileno(), 65536):
+                data.extend(chunk)
+                if chunk.rstrip().endswith(b'}'):
+                    try:
+                        result.put(json.loads(data))
+                        return
+                    except json.JSONDecodeError:
+                        continue
+            result.put({})
+        except (OSError, ValueError):
+            result.put({})
+
+    threading.Thread(target=read, daemon=True).start()
+    try:
+        return result.get(timeout=0.5)
+    except queue.Empty:
+        return {}
+
+
 def main():
     if os.environ.get("TRELLIS_HOOKS") == "0" or os.environ.get("TRELLIS_DISABLE_HOOKS") == "1":
         sys.exit(0)
 
-    try:
-        input_data = json.load(sys.stdin)
-    except json.JSONDecodeError:
-        sys.exit(0)
+    input_data = _read_input()
     if not isinstance(input_data, dict):
         sys.exit(0)
 
@@ -1123,7 +1275,24 @@ def main():
         sys.exit(0)
 
     # Get current task directory (research doesn't require it)
-    task_dir = get_current_task(repo_root, input_data)
+    task_dir = get_current_task(
+        repo_root,
+        input_data,
+        allow_single_session_fallback=True,
+    )
+
+    # Decide release before the task checks below: those exit without a
+    # decision, which would let an unreleased dispatch through.
+    block_reason = subagent_block_reason(input_data, subagent_type, repo_root, task_dir)
+    if block_reason:
+        print(json.dumps({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": block_reason,
+            }
+        }, ensure_ascii=False))
+        sys.exit(0)
 
     # implement/check need task directory
     if subagent_type in AGENTS_REQUIRE_TASK:

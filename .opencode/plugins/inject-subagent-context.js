@@ -204,7 +204,7 @@ function getResearchContext(ctx) {
 - Spec files: \`.trellis/spec/**/*.md\`
 - Known issues: \`.trellis/big-question/\`
 - Code search: Use Glob and Grep tools
-- Tech solutions: Use mcp__exa__web_search_exa or mcp__exa__get_code_context_exa`)
+- Tech solutions: Use available search tools and official documentation; report unavailable sources`)
 
   return parts.join("\n\n")
 }

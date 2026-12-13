@@ -249,14 +249,39 @@ def _write_ticket(
     )
 
 
+def _read_input() -> dict:
+    # Hosts may keep stdin open even when they have no payload.
+    import queue
+    import threading
+    result = queue.Queue(maxsize=1)
+
+    def read() -> None:
+        try:
+            data = bytearray()
+            while chunk := os.read(sys.stdin.fileno(), 65536):
+                data.extend(chunk)
+                if chunk.rstrip().endswith(b'}'):
+                    try:
+                        result.put(json.loads(data))
+                        return
+                    except json.JSONDecodeError:
+                        continue
+            result.put({})
+        except (OSError, ValueError):
+            result.put({})
+
+    threading.Thread(target=read, daemon=True).start()
+    try:
+        return result.get(timeout=0.5)
+    except queue.Empty:
+        return {}
+
+
 def main() -> int:
     if os.environ.get("TRELLIS_HOOKS") == "0" or os.environ.get("TRELLIS_DISABLE_HOOKS") == "1":
         return 0
 
-    try:
-        hook_input = json.loads(sys.stdin.read())
-    except (json.JSONDecodeError, ValueError):
-        hook_input = {}
+    hook_input = _read_input()
     if not isinstance(hook_input, dict):
         hook_input = {}
 

@@ -1,11 +1,11 @@
 # Finish Work
 
-Wrap up the current session: archive the active task (and any other completed-but-unarchived tasks the user wants to clean up) and record the session journal. Code commits are NOT done here — those happen in workflow Phase 3.4 before you invoke this command.
+Wrap up the current session: archive the active task (and any other completed-but-unarchived tasks the user wants to clean up) and record a journal entry for the archived work. Code commits are NOT done here — those happen in workflow Phase 3.4 before you invoke this command.
 
 ## Step 1: Survey current state
 
 ```bash
-python3 ./.trellis/scripts/get_context.py --mode record
+node .trellis/scripts/python.cjs ./.trellis/scripts/get_context.py --mode record
 ```
 
 This prints:
@@ -45,7 +45,7 @@ Then route:
 ## Step 3: Archive task(s)
 
 ```bash
-python3 ./.trellis/scripts/task.py archive <task-name>
+node .trellis/scripts/python.cjs ./.trellis/scripts/task.py archive <task-name>
 ```
 
 At minimum: the current active task (if any). Plus any extra tasks the user confirmed in Step 1. Each archive produces a `chore(task): archive ...` commit via the script's auto-commit.
@@ -54,8 +54,10 @@ If there is no active task and the user did not confirm any cleanup archives, sk
 
 ## Step 4: Record session journal
 
+Record a journal entry only when Step 3 archived at least one task. If nothing was archived, stop here: unfinished work stays in its open task and commits, and its journal entry is written when that task is archived.
+
 ```bash
-python3 ./.trellis/scripts/add_session.py \
+node .trellis/scripts/python.cjs ./.trellis/scripts/add_session.py \
   --title "Session Title" \
   --commit "hash1,hash2" \
   --summary "Brief summary"

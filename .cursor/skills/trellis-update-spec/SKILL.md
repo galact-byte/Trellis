@@ -139,6 +139,21 @@ Follow these principles:
 
 If you added a new section or the code-spec status changed, update the category's `index.md`.
 
+### When a Rule Changes
+
+Edit the affected section in place so the spec states only the current rule. Do not append a second, conflicting rule below the old one; the commit message and task notes keep the reason for the change.
+
+When a whole spec file is replaced by another file, keep the old file and mark it at the top:
+
+```markdown
+---
+status: superseded
+superseded_by: .trellis/spec/<category>/<new-file>.md
+---
+```
+
+`superseded_by` is a repo-relative path. Path-scoped spec injection skips superseded files, so move any `paths:` globs the rule still needs to the successor, and point the category `index.md` at the successor.
+
 ---
 
 ## Update Templates

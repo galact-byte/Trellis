@@ -9,7 +9,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 .claude/hooks/session-start.py",
+            "command": "node -e \"const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])\" .claude/hooks/session-start.py",
             "timeout": 30
           }
         ]
@@ -19,12 +19,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 .claude/hooks/session-start.py",
+            "command": "node -e \"const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])\" .claude/hooks/session-start.py",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "python3 .claude/hooks/inject-spec-context.py",
+            "command": "node -e \"const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])\" .claude/hooks/inject-spec-context.py",
             "timeout": 30
           }
         ]
@@ -34,12 +34,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 .claude/hooks/session-start.py",
+            "command": "node -e \"const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])\" .claude/hooks/session-start.py",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "python3 .claude/hooks/inject-spec-context.py",
+            "command": "node -e \"const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])\" .claude/hooks/inject-spec-context.py",
             "timeout": 30
           }
         ]
@@ -51,7 +51,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 .claude/hooks/inject-subagent-context.py",
+            "command": "node -e \"const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])\" .claude/hooks/inject-subagent-context.py",
             "timeout": 30
           }
         ]
@@ -61,7 +61,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 .claude/hooks/inject-subagent-context.py",
+            "command": "node -e \"const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])\" .claude/hooks/inject-subagent-context.py",
             "timeout": 30
           }
         ]
@@ -73,7 +73,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 .claude/hooks/inject-spec-context.py",
+            "command": "node -e \"const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])\" .claude/hooks/inject-spec-context.py",
             "timeout": 15
           }
         ]
@@ -84,7 +84,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 .claude/hooks/inject-workflow-state.py",
+            "command": "node -e \"const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])\" .claude/hooks/inject-workflow-state.py",
             "timeout": 15
           }
         ]

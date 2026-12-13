@@ -300,7 +300,10 @@ def _persist_context_key_for_bash(context_key: str | None) -> None:
     try:
         if _last_context_key_export(env_file) == export_line:
             return
-        with open(env_file, "a", encoding="utf-8") as handle:
+        with open(env_file, "a", encoding="utf-8", newline="\n") as handle:
+            parent_thread = os.environ.get("CODEX_THREAD_ID", "")
+            handle.write(f"export TRELLIS_CLAUDE_PARENT_THREAD={shlex.quote(parent_thread)}\n")
+            handle.write(f"export TRELLIS_CLAUDE_CONTEXT={shlex.quote(context_key)}\n")
             handle.write(f"{export_line}\n")
     except OSError:
         pass  # Optional shell bridge; keep session-start non-fatal.
@@ -428,9 +431,9 @@ def _get_task_status(trellis_dir: Path, input_data: dict) -> str:
     if not active.task_path:
         return (
             "Status: NO ACTIVE TASK\n"
-            "Next-Action: Classify the current turn before creating any Trellis task. "
-            "Simple conversation / small task asks only whether this turn should create a Trellis task. "
-            "Complex task asks whether task creation and planning are allowed."
+            "Next-Action: Classify the current turn. "
+            "Small task (conversation, single-file or local change): do it directly without a Trellis task. "
+            "Larger task: create a Trellis task without asking and plan; get a plan review before task.py start."
         )
 
     task_ref = active.task_path
@@ -438,7 +441,7 @@ def _get_task_status(trellis_dir: Path, input_data: dict) -> str:
     if active.stale or not task_dir.is_dir():
         return (
             f"Status: STALE POINTER\nTask: {task_ref}\n"
-            f"Next-Action: Run `python3 ./.trellis/scripts/task.py finish` to clear the stale pointer, "
+            f"Next-Action: Run `node .trellis/scripts/python.cjs ./.trellis/scripts/task.py finish` to clear the stale pointer, "
             "then ask the user what to work on next."
         )
 
@@ -736,7 +739,7 @@ def _build_compact_current_state(
         try:
             task_count = sum(1 for _ in iter_active_tasks(get_tasks_dir(repo_root)))
             lines.append(
-                f"Active tasks: {task_count} total. Use `python3 ./.trellis/scripts/task.py list --mine` only if needed."
+                f"Active tasks: {task_count} total. Use `node .trellis/scripts/python.cjs ./.trellis/scripts/task.py list --mine` only if needed."
             )
         except Exception:
             pass  # Optional task summary; keep compact state available.
@@ -829,7 +832,7 @@ def _build_workflow_overview(workflow_path: Path) -> str:
 
     out_lines = [
         "# Development Workflow - Session Summary",
-        "Full guide: .trellis/workflow.md. Step detail: `python3 ./.trellis/scripts/get_context.py --mode phase --step <X.Y>`.",
+        "Full guide: .trellis/workflow.md. Step detail: `node .trellis/scripts/python.cjs ./.trellis/scripts/get_context.py --mode phase --step <X.Y>`.",
         "",
     ]
 
@@ -840,15 +843,40 @@ def _build_workflow_overview(workflow_path: Path) -> str:
     return "\n".join(out_lines).rstrip()
 
 
+def _read_input() -> dict:
+    # Hosts may keep stdin open even when they have no payload.
+    import queue
+    import threading
+    result = queue.Queue(maxsize=1)
+
+    def read() -> None:
+        try:
+            data = bytearray()
+            while chunk := os.read(sys.stdin.fileno(), 65536):
+                data.extend(chunk)
+                if chunk.rstrip().endswith(b'}'):
+                    try:
+                        result.put(json.loads(data))
+                        return
+                    except json.JSONDecodeError:
+                        continue
+            result.put({})
+        except (OSError, ValueError):
+            result.put({})
+
+    threading.Thread(target=read, daemon=True).start()
+    try:
+        return result.get(timeout=0.5)
+    except queue.Empty:
+        return {}
+
+
 def main():
     if should_skip_injection():
         sys.exit(0)
 
-    try:
-        hook_input = json.loads(sys.stdin.read())
-        if not isinstance(hook_input, dict):
-            hook_input = {}
-    except (json.JSONDecodeError, ValueError):
+    hook_input = _read_input()
+    if not isinstance(hook_input, dict):
         hook_input = {}
 
     # Try platform-specific env vars, hook cwd, fallback to cwd
@@ -873,6 +901,12 @@ def main():
     if project_dir is None:
         project_dir = Path(_normalize_windows_shell_path(hook_input.get("cwd", "."))).resolve()
 
+    for candidate in (project_dir, *project_dir.parents):
+        if (candidate / '.trellis').is_dir():
+            project_dir = candidate
+            break
+    else:
+        return
     trellis_dir = project_dir / ".trellis"
     context_key = _resolve_context_key(trellis_dir, hook_input)
     _persist_context_key_for_bash(context_key)
@@ -924,7 +958,7 @@ Trellis compact SessionStart context. Use it to orient the session; load details
 
     output.write(
         "Discover more via: "
-        "`python3 ./.trellis/scripts/get_context.py --mode packages`\n"
+        "`node .trellis/scripts/python.cjs ./.trellis/scripts/get_context.py --mode packages`\n"
     )
     output.write("</guidelines>\n\n")
 

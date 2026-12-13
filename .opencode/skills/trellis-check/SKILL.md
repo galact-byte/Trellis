@@ -25,7 +25,7 @@ Read the current task artifacts in order:
 - `implement.md` if present
 
 ```bash
-python3 ./.trellis/scripts/get_context.py --mode packages
+node .trellis/scripts/python.cjs ./.trellis/scripts/get_context.py --mode packages
 ```
 
 For each changed package/layer, read the spec index and follow its **Quality Check** section:
@@ -41,6 +41,13 @@ Read the specific guideline files referenced — the index is a pointer, not the
 Run the project's lint, type-check, and test commands. Fix any failures before proceeding.
 
 ## Step 4: Review Against Checklist
+
+### Acceptance Criteria
+
+Compare the actual delivery against every acceptance criterion in `prd.md`, not against the plan or your memory of the change.
+
+- [ ] Each criterion met, with evidence you can point to (test name, command output, file path)?
+- [ ] Criteria that are unmet, untested, or blocked reported as unmet, not reworded to pass?
 
 ### Code Quality
 
@@ -103,7 +110,7 @@ Skip this step if your change is confined to a single layer.
 
 ## Step 6: Report and Fix
 
-Report every violation you find. Then:
+Report every violation you find. List each acceptance criterion as met or unmet with its evidence. Then:
 
 - Mechanical and local (lint nit, missing type, wrong import, dead branch, failing assertion) → fix in place, then re-run project checks.
 - Design or judgment (naming a shared concept, moving a module boundary, changing a public interface, reassigning where behavior lives) → record the evidence and your recommendation, and stop. Do not rewrite it silently.

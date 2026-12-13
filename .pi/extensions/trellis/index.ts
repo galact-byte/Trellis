@@ -1,5 +1,6 @@
 import {
   existsSync,
+  mkdirSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -8,6 +9,7 @@ import {
 import { createHash, randomBytes } from "node:crypto";
 import {
   delimiter,
+  sep,
   dirname,
   isAbsolute,
   join,
@@ -26,6 +28,7 @@ interface PiToolResult {
   details?: unknown;
 }
 interface PiExtensionContext {
+  cwd?: string;
   hasUI?: boolean;
   model?: {
     provider?: string;
@@ -92,7 +95,7 @@ const TRELLIS_AGENT_JSONL: Record<string, string> = {
   "trellis-check": "check.jsonl",
   check: "check.jsonl",
 };
-const MAX_STDOUT = 8 * 1024 * 1024;
+const CHILD_SHUTDOWN_MS = 3000;
 const MAX_STDERR = 1024 * 1024;
 const MAX_TAIL = 256 * 1024;
 const MAX_LINE_BUFFER = 1024 * 1024;
@@ -171,6 +174,8 @@ interface NativeCardHandle {
 const MAX_NATIVE_CARDS = 20;
 const nativeCards = new Map<string, NativeCardHandle>();
 let activeSubagentToolCallId: string | null = null;
+// Latest user prompt per context key, read by the sub-agent release gate.
+const lastUserPrompt = new Map<string, string>();
 function rememberNativeCard(id: string, card: NativeCardHandle) {
   nativeCards.set(id, card);
   const active = activeSubagentToolCallId
@@ -846,6 +851,22 @@ function readContextInjectionLimits(repoRoot: string): ContextInjectionLimits {
   return limits;
 }
 
+/** Top-level `dispatch_mode` from `.trellis/config.yaml`, mirroring
+ * `common.config.get_dispatch_mode()`: missing -> "auto"; "auto" and the
+ * legacy "sub-agent" alias -> "auto"; any other value, including an empty
+ * one, -> "inline". Only an
+ * unindented key counts, so `codex.dispatch_mode` does not affect Pi. */
+function readDispatchMode(repoRoot: string): "auto" | "inline" {
+  const text = readText(join(repoRoot, ".trellis", "config.yaml"));
+  for (const rawLine of text ? text.split(/\r?\n/) : []) {
+    const m = rawLine.match(/^dispatch_mode\s*:\s*(.*)$/);
+    if (!m) continue;
+    const raw = unquoteYaml(stripInlineComment(m[1]!).trim()).trim().toLowerCase();
+    return raw === "auto" || raw === "sub-agent" ? "auto" : "inline";
+  }
+  return "auto";
+}
+
 class ContextBudget {
   used = 0;
   constructor(private maxTotalBytes: number) {}
@@ -972,11 +993,33 @@ function readJsonlEntries(basePath: string, jsonlPath: string): JsonlEntry[] {
 function findRoot(start: string): string {
   let c = resolve(start);
   while (true) {
-    if (existsSync(join(c, ".trellis")) || existsSync(join(c, ".pi"))) return c;
+    // Only a directory with `.trellis/` is a Trellis project root. A bare
+    // `.pi` can be pi's global config (`~/.pi`) or an unrelated project, so
+    // accepting it here made root resolution stop too early (e.g. on `~`).
+    // Also reject a regular file named `.trellis` — the marker must be a
+    // directory.
+    const marker = join(c, ".trellis");
+    if (existsSync(marker) && statSync(marker).isDirectory()) return c;
     const p = dirname(c);
     if (p === c) return resolve(start);
     c = p;
   }
+}
+// Resolve the project root from the session working directory when available
+// (pi's ExtensionContext.cwd), falling back to the pi host process cwd.
+// process.cwd() is the host's launch directory and can differ from the
+// session cwd (pi-web / RPC / multi-project hosts), which made .pi/agents
+// lookups fail or resolve to the wrong project.
+function resolveRoot(ctx?: PiExtensionContext): string {
+  return findRoot(ctx?.cwd ?? process.cwd());
+}
+// Cache key scoping per-session state by both the session key and the
+// resolved project root. With dynamic root resolution a session can observe
+// different ctx.cwd values over its lifetime (pi-web / RPC / project
+// switching); keying caches by the session key alone would leak one
+// project's startup/task context into another.
+function cacheKey(k: string | null, ctx?: PiExtensionContext): string {
+  return `${k ?? "default"}::${resolveRoot(ctx)}`;
 }
 function splitFM(c: string) {
   const m = c.replace(/^\uFEFF/, "").match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
@@ -1181,7 +1224,10 @@ function workflowBreadcrumb(root: string, key: string | null): string {
       }
     } catch {}
   }
-  const body = templates[lookup] ?? "Refer to workflow.md for current step.";
+  const inlineBody =
+    readDispatchMode(root) === "inline" ? templates[`${lookup}-inline`] : undefined;
+  const body =
+    inlineBody ?? templates[lookup] ?? "Refer to workflow.md for current step.";
   return `<workflow-state>\n${header}\n${body}\n</workflow-state>`;
 }
 
@@ -1190,8 +1236,7 @@ function runContextScript(root: string, key: string | null, args: string[]): str
   const script = join(root, ".trellis", "scripts", "get_context.py");
   if (!exists(script)) return "";
   try {
-    const py = process.platform === "win32" ? "python" : "python3";
-    const result = spawnSync(py, [script, ...args], {
+    const result = spawnSync('node', [join(root, '.trellis/scripts/python.cjs'), script, ...args], {
       cwd: root,
       env: key ? { ...process.env, TRELLIS_CONTEXT_ID: key } : process.env,
       encoding: "utf-8",
@@ -1204,6 +1249,81 @@ function runContextScript(root: string, key: string | null, args: string[]): str
   } catch {
     return "";
   }
+}
+
+// Path-scoped spec injection reuses the shared Claude-protocol hook
+// (`.pi/hooks/inject-spec-context.py`); Pi only translates its edit/write
+// calls into PreToolUse payloads and its compaction into a SessionStart reset.
+const SPEC_HOOK_TIMEOUT_MS = 15000;
+
+function hooksDisabled(): boolean {
+  return (
+    process.env.TRELLIS_HOOKS === "0" || process.env.TRELLIS_DISABLE_HOOKS === "1"
+  );
+}
+
+function runSpecHook(root: string, payload: JsonObject): JsonObject | null {
+  const hook = join(root, ".pi", "hooks", "inject-spec-context.py");
+  if (!existsSync(hook)) return null;
+  try {
+    const result = spawnSync('node', [join(root, '.trellis/scripts/python.cjs'), hook], {
+      cwd: root,
+      input: JSON.stringify(payload),
+      encoding: "utf-8",
+      timeout: SPEC_HOOK_TIMEOUT_MS,
+      windowsHide: true,
+    });
+    if (result.status !== 0) return null;
+    const stdout = (result.stdout ?? "").trim();
+    if (!stdout) return null;
+    const parsed: unknown = JSON.parse(stdout);
+    return isObj(parsed) && isObj(parsed.hookSpecificOutput)
+      ? parsed.hookSpecificOutput
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function specGate(
+  ev: { toolName?: string; input?: JsonObject },
+  ctx?: PiExtensionContext,
+): { block: true; reason: string } | undefined {
+  if (hooksDisabled()) return undefined;
+  if (ev.toolName !== "edit" && ev.toolName !== "write") return undefined;
+  const target = isObj(ev.input) ? ev.input.path : undefined;
+  if (typeof target !== "string" || !target.trim()) return undefined;
+  const root = resolveRoot(ctx);
+  const result = runSpecHook(root, {
+    hook_event_name: "PreToolUse",
+    session_id: currentSessionId(ctx) ?? undefined,
+    cwd: root,
+    tool_name: ev.toolName === "edit" ? "Edit" : "Write",
+    tool_input: { file_path: target.trim() },
+  });
+  const context = result?.additionalContext;
+  if (result?.permissionDecision !== "deny" || typeof context !== "string")
+    return undefined;
+  return {
+    block: true,
+    reason:
+      "Trellis loaded governing specs before this tool call. " +
+      "Follow them, then retry the same tool call.\n\n" +
+      context,
+  };
+}
+
+function resetSpecState(ctx?: PiExtensionContext): void {
+  if (hooksDisabled()) return;
+  const sessionId = currentSessionId(ctx);
+  if (!sessionId) return;
+  const root = resolveRoot(ctx);
+  runSpecHook(root, {
+    hook_event_name: "SessionStart",
+    session_id: sessionId,
+    source: "compact",
+    cwd: root,
+  });
 }
 
 function sessionOverview(root: string, key: string | null): string {
@@ -1308,6 +1428,69 @@ function isTrellisAgent(root: string, agent: string): boolean {
   return existsSync(join(root, ".pi", "agents", `${agent}.md`));
 }
 
+// Sub-agent release gate. A registered tool is a standing invitation, so the
+// decision is made here rather than in prompt text: a sub-agent runs only for
+// a check on a task that has design.md, two or more independent parallel
+// prompts, or an explicit request in the user's latest message.
+const SUBAGENT_REQUEST_RE =
+  /(?:^|请|帮我|需要|这次|可以|把\s*check\s*|[，。；！\n])\s*(?:使用|用|派发|派给|派|让|开|启动|调用|交给)\s*(?:一个|多个|两个)?\s*(?:子代理|子智能体|sub-?agents?|trellis_subagent|trellis-(?:implement|check|research))|(?:^|请|帮我|需要|这次)\s*并行(?:处理|执行|完成|跑|检查)|(?:^|[.!;\n]|\bplease)\s*(?:use|dispatch|spawn|delegate to)\s+(?:(?:a|an|the|two)\s+)?sub-?agents?\b/i;
+const REVIEW_REQUEST_RE = /(?:^|请|帮我|需要|这次)\s*(?:安排|进行)?(?:一次)?\s*独立(?:审查|检查|审核|复核)|(?:^|[.!;\n]|\bplease)\s*(?:review independently|(?:(?:do|perform|request) an? )?independent review)\b/i;
+const SUBAGENT_REFUSAL_RE =
+  /(?:子代理|子智能体|独立(?:审查|检查|审核|复核)|并行|sub-?agents?|independent review)[^。！？.!?\n]{0,60}[?？]|(?:子代理|子智能体|独立审查|并行)\s*(?:不要|不用|禁止|别|[?？])|(?:不要|别|不用|不使用|不允许|不派|没让|没有让|又在|不需要|无需|不必|禁止|不许|不准|为什么|怎么|为何)[^。！？\n]{0,24}(?:子代理|子智能体|sub-?agents?|trellis[_-]|并行|独立(?:审查|检查|审核|复核))|(?:子代理|子智能体|sub-?agents?)\s*(?:有什么|是什么|有何|干什么)|\b(?:do not|did not|didn['’]?t|don['’]?t|never|no|without|why)\b[^.\n]{0,40}\b(?:sub-?agents?|parallel|independent(?:ly)?)\b/i;
+const SUBAGENT_NOT_RELEASED =
+  "Trellis did not release a sub-agent for this call. Sub-agents are released only for: " +
+  "(1) one automatic trellis-check on an in_progress task with design.md, " +
+  '(2) mode "parallel" with two or more independent prompts, ' +
+  "(3) an explicit request in the user's latest message.\n\n" +
+  "Do this work in the main session instead. For a check, review the changes yourself " +
+  "and label the result 「自检」 (self-check).";
+
+function userRequestsSubagent(text?: string): boolean {
+  if (!text) return false;
+  return !SUBAGENT_REFUSAL_RE.test(text) && (SUBAGENT_REQUEST_RE.test(text) || REVIEW_REQUEST_RE.test(text));
+}
+
+// Match OMP and Claude: atomic mkdir reserves one automatic dispatch per task.
+function claimDesignCheck(root: string, dir: string): boolean {
+  try {
+    const task = JSON.parse(readText(join(dir, "task.json"))) as JsonObject;
+    if (task.status !== "in_progress" || !statSync(join(dir, "design.md")).isFile()) return false;
+    const id = hash(relative(root, dir).split(sep).join("/"));
+    mkdirSync(join(root, ".trellis", ".runtime", `design-check-${id}`));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function subagentRelease(
+  root: string,
+  key: string | null,
+  input: { agent?: string; mode?: string; prompts?: string[] },
+  lastPrompt?: string,
+): { released: boolean; reason: "parallel" | "design-check" | "user-request" | null } {
+  const prompts = (input.prompts ?? []).filter(
+    (p) => typeof p === "string" && p.trim(),
+  );
+  const denied = { released: false, reason: null } as const;
+  if (readDispatchMode(root) === "inline" || SUBAGENT_REFUSAL_RE.test(lastPrompt ?? "")) return denied;
+  if (input.mode === "parallel") {
+    if (prompts.length !== input.prompts?.length) return denied;
+    const labels = prompts.map(p => p.normalize("NFKC").replace(/^\s*(?:任务|task\s*)[一二三四五六七八九十\d]+\s*:\s*/i, "").replace(/[。.!！?？,，;；\s]+$/u, "").trim().replace(/\s+/g, " "));
+    if (labels.length < 2 || new Set(labels).size !== labels.length) return denied;
+    if (labels.some(s => !s || /(?:根据|依赖|等|基于|接着|使用).{0,12}(?:上[一个步项]|前一|第[一二\d]+[步项]|任务\s*[A-Z\d])|\b(?:previous|preceding) (?:task|step|result|output)\b/i.test(s))) return denied;
+    return { released: true, reason: "parallel" };
+  }
+  const check = normalizeAgent(input.agent) === "trellis-check";
+  if (userRequestsSubagent(lastPrompt) && (check || SUBAGENT_REQUEST_RE.test(lastPrompt ?? "")))
+    return { released: true, reason: "user-request" };
+  if (check && (!input.mode || input.mode === "single")) {
+    const dir = readTaskDir(root, key);
+    if (dir && claimDesignCheck(root, dir)) return { released: true, reason: "design-check" };
+  }
+  return denied;
+}
+
 function buildPrompt(
   root: string,
   input: SubagentInput,
@@ -1389,7 +1572,7 @@ function applyEvent(r: RunState, evt: JsonObject): boolean {
       r.model = parsed.model;
       r.thinking = parsed.thinking;
     }
-    if (typeof msg.errorMessage === "string") r.errorMessage = msg.errorMessage;
+    recordAssistantOutcome(r, msg);
     return true;
   }
   if (type === "tool_execution_start") {
@@ -1427,6 +1610,13 @@ function applyEvent(r: RunState, evt: JsonObject): boolean {
   }
   if (type === "agent_end") {
     r.finishedAt = Date.now();
+    if (Array.isArray(evt.messages)) {
+      const last = [...evt.messages].reverse().find(m => isObj(m) && m.role === "assistant");
+      if (isObj(last)) {
+        recordAssistantOutcome(r, last);
+        r.finalText = extractText(last.content) || r.finalText;
+      }
+    }
     if (r.status === "running" || r.status === "pending")
       r.status = "succeeded";
     return true;
@@ -1434,24 +1624,11 @@ function applyEvent(r: RunState, evt: JsonObject): boolean {
   return false;
 }
 
-function finalize(r: RunState, fallback: string): string {
-  return r.finalText || fallback.trim() || r.stderrTail.trim();
-}
-function formatPiOutput(stdout: string, stderr: string): string {
-  let ft = "";
-  for (const line of stdout.split(/\r?\n/)) {
-    const t = line.trim();
-    if (!t) continue;
-    try {
-      const evt = JSON.parse(t) as JsonObject;
-      const msg = isObj(evt.message) ? evt.message : null;
-      if (msg?.role === "assistant") {
-        const txt = extractText(msg.content);
-        if (txt) ft = txt;
-      }
-    } catch {}
+function recordAssistantOutcome(r: RunState, msg: JsonObject) {
+  if (msg.stopReason === "aborted" || msg.stopReason === "error" || msg.errorMessage) {
+    r.status = msg.stopReason === "aborted" ? "cancelled" : "failed";
+    r.errorMessage = String(msg.errorMessage || msg.stopReason).slice(-2048);
   }
-  return ft || stdout || stderr;
 }
 
 // ── Permission-forwarding parent session (issue #610) ───────────
@@ -1569,7 +1746,9 @@ function runPi(
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
-    const stdout = new BBC(MAX_STDOUT);
+    let ended = false;
+    let shutdownTimer: ReturnType<typeof setTimeout> | undefined;
+    let exitCode: number | null | undefined;
     const stderr = new BBC(MAX_STDERR);
     let buf = "";
     let settled = false;
@@ -1578,6 +1757,7 @@ function runPi(
     const abort = () => {
       aborted = true;
       cli.kill();
+      scheduleFinish();
       killTimer = setTimeout(() => {
         if (!settled && cli.exitCode === null) cli.kill("SIGKILL");
       }, ABORT_KILL_GRACE_MS);
@@ -1587,6 +1767,7 @@ function runPi(
       if (settled) return;
       settled = true;
       if (killTimer) clearTimeout(killTimer);
+      if (shutdownTimer) clearTimeout(shutdownTimer);
       signal?.removeEventListener("abort", abort);
       emit();
       resolve(v);
@@ -1597,10 +1778,16 @@ function runPi(
     emit();
     const processLine = (line: string) => {
       const evt = parseJsonEvent(line);
-      if (evt && applyEvent(state, evt)) emit();
+      if (evt && applyEvent(state, evt)) {
+        if (evt.type === "agent_end") {
+          ended = true;
+          scheduleFinish();
+        }
+        emit();
+      }
     };
     cli.stdout?.on("data", (d: Buffer) => {
-      stdout.append(d);
+      if (settled) return;
       buf += d.toString("utf-8");
       if (buf.length > MAX_LINE_BUFFER) buf = buf.slice(-MAX_LINE_BUFFER);
       const lines = buf.split(/\r?\n/);
@@ -1608,6 +1795,7 @@ function runPi(
       for (const l of lines) processLine(l);
     });
     cli.stderr?.on("data", (d: Buffer) => {
+      if (settled) return;
       stderr.append(d);
       state.stderrTail = appendTail(
         state.stderrTail,
@@ -1616,40 +1804,50 @@ function runPi(
       );
     });
     cli.stdin?.on("error", (e: Error & { code?: string }) => {
-      if (!aborted && e.code !== "EPIPE")
-        done({ output: e.message, failed: true });
+      if (!settled && !aborted && e.code !== "EPIPE") {
+        state.errorMessage = e.message;
+        state.status = "failed";
+        scheduleFinish();
+        cli.kill();
+      }
     });
     cli.on("error", (e) => {
+      if (settled) return;
       state.status = aborted ? "cancelled" : "failed";
       state.errorMessage = e instanceof Error ? e.message : String(e);
       state.finishedAt = Date.now();
-      done({ output: finalize(state, state.errorMessage), failed: true });
+      done({ output: state.errorMessage, failed: true });
     });
-    cli.on("close", (code) => {
+    // Descendants can hold pipes open after exit; extensions can hang after agent_end.
+    function scheduleFinish() {
+      if (shutdownTimer || settled) return;
+      shutdownTimer = setTimeout(() => {
+        finish(exitCode === undefined ? cli.exitCode ?? (ended ? 0 : null) : exitCode);
+        if (cli.exitCode === null && exitCode === undefined) cli.kill("SIGKILL");
+        cli.stdout?.destroy?.();
+        cli.stderr?.destroy?.();
+      }, CHILD_SHUTDOWN_MS);
+    }
+    cli.on("exit", code => { exitCode = code; scheduleFinish(); });
+    cli.on("close", finish);
+    function finish(code: number | null) {
+      if (settled) return;
       if (buf.trim()) processLine(buf);
-      const out = stdout.toString();
       const err = stderr.toString();
       state.stderrTail = appendTail("", err, MAX_TAIL);
       state.finishedAt = Date.now();
-      if (aborted) {
+      if (aborted || state.status === "cancelled") {
         state.status = "cancelled";
         state.errorMessage = "cancelled";
-        done({ output: finalize(state, "cancelled"), failed: true });
+      } else if (code === 0 && ended && state.status === "succeeded") {
+        done({ output: state.finalText, failed: false });
         return;
+      } else {
+        state.status = "failed";
+        state.errorMessage ||= err.trim().slice(-2048) || (code === 0 ? "Missing agent_end" : `exit ${code ?? "?"}`);
       }
-      if (code === 0) {
-        if (state.status === "pending" || state.status === "running")
-          state.status = "succeeded";
-        done({
-          output: finalize(state, formatPiOutput(out, err)),
-          failed: false,
-        });
-        return;
-      }
-      state.status = "failed";
-      state.errorMessage = err || out || `exit ${code ?? "?"}`;
-      done({ output: finalize(state, state.errorMessage), failed: true });
-    });
+      done({ output: state.errorMessage, failed: true });
+    }
     cli.stdin?.end(prompt);
   });
 }
@@ -1818,7 +2016,9 @@ export default function trellisExtension(pi: {
   getThinkingLevel?: () => string;
 }): void {
   if (process.env.TRELLIS_SUBAGENT_CHILD === "1") return;
-  const root = findRoot(process.cwd());
+  // Process-level fallback; call sites with a session context re-resolve via
+  // resolveRoot(ctx) so the active project (session cwd) is used instead.
+  const root = resolveRoot();
   const procKey = `pi_process_${hash([root, process.pid, Date.now(), randomBytes(8).toString("hex")].join(":"))}`;
   let curKey: string | null = null;
 
@@ -1830,20 +2030,22 @@ export default function trellisExtension(pi: {
 
   // Per-turn cache to avoid double-spawning python
   let turnCache: {
-    key: string | null;
+    key: string;
     ts: number;
     wf: string;
     ov: string;
   } | null = null;
-  const getTurnCtx = (k: string | null) => {
+  const getTurnCtx = (k: string | null, ctx?: PiExtensionContext) => {
     const now = Date.now();
-    if (turnCache && turnCache.key === k && now - turnCache.ts < 1500)
+    const ck = cacheKey(k, ctx);
+    if (turnCache && turnCache.key === ck && now - turnCache.ts < 1500)
       return turnCache;
+    const r = resolveRoot(ctx);
     turnCache = {
-      key: k,
+      key: ck,
       ts: now,
-      wf: workflowBreadcrumb(root, k),
-      ov: sessionOverview(root, k),
+      wf: workflowBreadcrumb(r, k),
+      ov: sessionOverview(r, k),
     };
     return turnCache;
   };
@@ -1855,11 +2057,12 @@ export default function trellisExtension(pi: {
   const getStartupCtx = (
     k: string | null,
     turn: { ov: string },
+    ctx?: PiExtensionContext,
   ): string => {
-    const key = k ?? "default";
+    const key = cacheKey(k, ctx);
     let startup = startupCtxCache.get(key);
     if (startup === undefined) {
-      startup = buildStartupContext(root, k, turn.ov);
+      startup = buildStartupContext(resolveRoot(ctx), k, turn.ov);
       startupCtxCache.set(key, startup);
     }
     return startup;
@@ -1867,6 +2070,14 @@ export default function trellisExtension(pi: {
   const taskCtxSnapshot = new Map<string, string>();
   const lastSentTaskCtx = new Map<string, string>();
   const lastSentRuntimeCtx = new Map<string, string>();
+  // Session-level "most recently persisted" project root. The root-scoped
+  // lastSent* maps suppress re-emission for an unchanged root, but when a
+  // session switches projects (A -> B -> A) the latest persisted update
+  // would otherwise stay B's — and its <trellis-task-context-update>
+  // explicitly supersedes the system-prompt context. Re-assert the current
+  // root's task/runtime context on every root transition so the agent never
+  // keeps following the previous project's instructions.
+  const lastPersistedRoot = new Map<string, string>();
 
   // Toggle only the latest subagent native card; do not use Pi global tool expansion.
   const toggleDetail = (ctx: PiExtensionContext) => {
@@ -1885,15 +2096,19 @@ export default function trellisExtension(pi: {
     handler: async (ctx: PiExtensionContext) => toggleDetail(ctx),
   });
 
-  // Tool registration
-  pi.registerTool?.({
+  // Tool registration. With `dispatch_mode: inline` the main session does
+  // implement/check itself, so the sub-agent tool is not offered at all.
+  if (readDispatchMode(root) !== "inline") pi.registerTool?.({
     name: "trellis_subagent",
     label: "Trellis Subagent",
-    description: "Run a Trellis project sub-agent with active task context.",
+    description:
+      "Run a Trellis project sub-agent with active task context. Released only for trellis-check on a task with design.md, parallel mode with two or more independent prompts, or an explicit user request; otherwise do the work in the main session.",
     promptSnippet:
       'Sub-agent dispatch protocol (Trellis): your dispatch prompt MUST start with one line "Active task: <task path from `task.py current`>" before any other instructions.',
     promptGuidelines: [
       'Use subagent for task delegation. Your dispatch prompt MUST start with "Active task: <task path from `task.py current`>".',
+      "Only dispatch for a trellis-check on a task that has design.md, for two or more independent subtasks in parallel mode, or when the user's latest message asks for a sub-agent; otherwise work in the main session and label your own check 「自检」.",
+      "Set `thinking` by difficulty: low for lookups or mechanical edits, medium for ordinary implementation, high for design-level checks.",
     ],
     parameters: {
       type: "object",
@@ -1934,6 +2149,7 @@ export default function trellisExtension(pi: {
       ctx?: PiExtensionContext,
     ) => {
       activeSubagentToolCallId = id;
+      const root = resolveRoot(ctx);
       const agentName = normalizeAgent(input.agent);
       if (!isTrellisAgent(root, agentName)) {
         return {
@@ -1981,6 +2197,17 @@ export default function trellisExtension(pi: {
         prompts: prompts?.length ? prompts : undefined,
       };
       const key = getKey(cleanInput, ctx);
+      const release = subagentRelease(
+        root,
+        key,
+        cleanInput,
+        lastUserPrompt.get(key ?? "default"),
+      );
+      if (!release.released)
+        return {
+          content: [{ type: "text", text: SUBAGENT_NOT_RELEASED }],
+          details: { agent: agentName, error: "subagent not released" },
+        };
       const inheritedThinking = pi.getThinkingLevel?.();
       const inheritedModel = contextModelRef(ctx);
       const result = await runSubagent(
@@ -2054,6 +2281,7 @@ export default function trellisExtension(pi: {
   });
   pi.on?.("session_shutdown", () => {
     nativeCards.clear();
+    lastUserPrompt.clear();
     activeSubagentToolCallId = null;
   });
   pi.on?.("tool_call", (event, ctx) => {
@@ -2066,6 +2294,10 @@ export default function trellisExtension(pi: {
       !cmdHasTrellisCtx(ev.input.command)
     )
       ev.input.command = `export TRELLIS_CONTEXT_ID=${shellQuote(k)}; ${ev.input.command}`;
+    return specGate(ev, ctx);
+  });
+  pi.on?.("session_compact", (_event, ctx) => {
+    resetSpecState(ctx);
   });
   // Preserve progress details from execute(); mark failed subagent results through
   // the official tool_result patch hook instead of throwing away renderer details.
@@ -2085,10 +2317,14 @@ export default function trellisExtension(pi: {
   });
   pi.on?.("before_agent_start", (event, ctx) => {
     const k = getKey(event, ctx);
-    const key = k ?? "default";
+    const userPrompt = (event as { prompt?: unknown }).prompt;
+    if (typeof userPrompt === "string")
+      lastUserPrompt.set(k ?? "default", userPrompt);
+    const key = cacheKey(k, ctx);
     const cur = (event as { systemPrompt?: string }).systemPrompt ?? "";
-    const turn = getTurnCtx(k);
-    const startup = getStartupCtx(k, turn);
+    const root = resolveRoot(ctx);
+    const turn = getTurnCtx(k, ctx);
+    const startup = getStartupCtx(k, turn, ctx);
     // Task context is snapshotted into systemPrompt once; later on-disk
     // changes are delivered as persisted messages so the prefix stays stable.
     const freshTaskCtx = buildContext(root, "trellis-implement", k);
@@ -2100,11 +2336,23 @@ export default function trellisExtension(pi: {
     }
     const updates: string[] = [];
     const runtimeContext = [turn.wf, turn.ov].filter(Boolean).join("\n\n");
-    if (runtimeContext && runtimeContext !== lastSentRuntimeCtx.get(key)) {
+    // Re-assert the current root's context on project switches: when the
+    // session returns to an unchanged root, the root-scoped lastSent* maps
+    // alone would leave the previous project's persisted update as the most
+    // recent one in history.
+    const prevRoot = lastPersistedRoot.get(k ?? "default");
+    const switchedRoot = prevRoot !== undefined && prevRoot !== root;
+    if (
+      runtimeContext &&
+      (runtimeContext !== lastSentRuntimeCtx.get(key) || switchedRoot)
+    ) {
       lastSentRuntimeCtx.set(key, runtimeContext);
       updates.push(runtimeContext);
     }
-    if (freshTaskCtx !== lastSentTaskCtx.get(key)) {
+    if (
+      freshTaskCtx !== lastSentTaskCtx.get(key) ||
+      switchedRoot
+    ) {
       lastSentTaskCtx.set(key, freshTaskCtx);
       updates.push(
         "<trellis-task-context-update>\nTask context changed on disk. This supersedes the Trellis Task Context in the system prompt.\n\n" +
@@ -2112,6 +2360,7 @@ export default function trellisExtension(pi: {
           "\n</trellis-task-context-update>",
       );
     }
+    if (updates.length > 0) lastPersistedRoot.set(k ?? "default", root);
     const content = updates.join("\n\n");
     return {
       message: content
