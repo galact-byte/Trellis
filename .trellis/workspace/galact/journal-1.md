@@ -37,3 +37,30 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 2: 复核子代理派发回归并归档
+<!-- trellis-session: v=2 fp=5323239322126506 -->
+
+**Date**: 2026-12-13
+**Task**: 复核子代理派发回归并归档
+**Package**: cli
+**Branch**: `main`
+
+### Summary
+
+复核 0.9.0 已交付的派发规则，归档历史任务。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a79a27e2` | feat: 发布 0.9.0，接入独立模板市场并修复任务、频道与跨平台钩子行为 |
+
+### Testing
+
+- [OK] 使用有效 Python 3 并隔离宿主会话变量后，Pi、OMP、Claude 钩子三组测试 108 项通过。
+
+### Status
+
+[OK] **Completed**
