@@ -372,6 +372,59 @@ describe("update() integration", () => {
     );
   });
 
+  it("repairs duplicate Pi skills on ordinary same-version updates without touching custom siblings", async () => {
+    await init({ yes: true, force: true, pi: true, codex: true });
+    const skill = "trellis-check/SKILL.md";
+    const source = `.pi/skills/${skill}`;
+    const shared = `.agents/skills/${skill}`;
+    const content = readProjectFile(shared);
+    writeProjectFile(source, content);
+    const custom = ".pi/skills/trellis-before-dev/SKILL.md";
+    writeProjectFile(custom, "my skill");
+    const extra = ".pi/skills/trellis-break-loop/notes.md";
+    writeProjectFile(extra, "my notes");
+    writeProjectFile(
+      extra.replace("notes.md", "SKILL.md"),
+      readProjectFile(".agents/skills/trellis-break-loop/SKILL.md"),
+    );
+    await update({ dryRun: true });
+    expect(readProjectFile(source)).toBe(content);
+    await update({ force: true });
+    expect(fs.existsSync(projectFile(source))).toBe(false);
+    await update({ force: true });
+    expect(readProjectFile(shared)).toBe(content);
+    expect(readProjectFile(custom)).toBe("my skill");
+    expect(readProjectFile(extra)).toBe("my notes");
+    expect(
+      fs.existsSync(projectFile(extra.replace("notes.md", "SKILL.md"))),
+    ).toBe(true);
+  });
+
+  it("preserves linked, skipped and conflicting Pi skills", async () => {
+    await init({ yes: true, force: true, pi: true });
+    const config = ".trellis/config.yaml";
+    writeProjectFile(
+      config,
+      `${readProjectFile(config)}\nupdate:\n  skip:\n    - .pi/skills/trellis-check/\n`,
+    );
+    const shared = ".agents/skills/trellis-before-dev/SKILL.md";
+    const original = readProjectFile(shared);
+    writeProjectFile(".pi/skills/trellis-before-dev/SKILL.md", original);
+    writeProjectFile(shared, "custom shared skill");
+    const skipped = ".pi/skills/trellis-check/SKILL.md";
+    const content = readProjectFile(".agents/skills/trellis-check/SKILL.md");
+    writeProjectFile(skipped, content);
+    const link = projectFile(".pi/skills/trellis-break-loop");
+    const target = projectFile(".agents/skills/trellis-break-loop");
+    fs.symlinkSync(target, link, "junction");
+    await update({ skipAll: true });
+    expect(readProjectFile(skipped)).toBe(content);
+    expect(readProjectFile(shared)).toBe("custom shared skill");
+    expect(readProjectFile(".pi/skills/trellis-before-dev/SKILL.md")).toBe(original);
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(fs.existsSync(path.join(target, "SKILL.md"))).toBe(true);
+  });
+
   it("[issue-447] 0.6.8 rename-dir migration moves legacy .pi/skills/ into shared .agents/skills/ even when Codex already installed the shared root", async () => {
     // Simulate a pre-0.6.8 project: Pi + Codex both installed. Pre-fix Pi
     // wrote its own Pi-flavored copy under `.pi/skills/` (via resolveSkills,

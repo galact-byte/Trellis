@@ -338,6 +338,147 @@ function matchesPiTemplate(
   );
 }
 
+// Private skill trees shipped in the repository through 40c08632. Fingerprint
+// the complete relative file list, not just SKILL.md: references may be edited.
+const legacyPiSkills = new Map([
+  [
+    "trellis-before-dev",
+    "70c066ad468fb82db2cdaee948957f28f50673b8a8cd1b2b9d466f691f3c7daf",
+  ],
+  [
+    "trellis-brainstorm",
+    "1c88bd409e1c6f73bea6ed938861a84665476bb5a9245b4bb9b4a3adbae37ea8",
+  ],
+  [
+    "trellis-break-loop",
+    "bba9558a482c9f377ca64a8ef49d6cc5a9700589faaa37b625371add3f290225",
+  ],
+  [
+    "trellis-channel",
+    "5e922b7b633f0a5f46483bbf1cdbf85d1b99f966b91bd31c813a907cbc0ff1e5",
+  ],
+  [
+    "trellis-check",
+    "241b6ea336a29c68f98eef58176e8b0dd2a35514f744525292217cd5529fcd28",
+  ],
+  [
+    "trellis-meta",
+    "e72c32d3e1378a69d3420b68d105bb29797ce58c0246daf08194ac14e1f083b5",
+  ],
+  [
+    "trellis-session-insight",
+    "0574d2b5467de2ed82854bd0c7811ab000f73970c235545d5700a38628aeb33c",
+  ],
+  [
+    "trellis-spec-bootstrap",
+    "81ddf6950d4a0f124fb3be3c0d857c2fa4b75db406209d187e491324a042a8db",
+  ],
+  [
+    "trellis-update-spec",
+    "d3a9c61c437638c7578d65284edb2640bde7ecd1c164ba3a95620f87c7483c49",
+  ],
+]);
+
+function duplicatePiSkills(
+  cwd: string,
+  templates: Map<string, string>,
+  skips: string[],
+  backup?: string,
+): Map<string, string[]> {
+  const files = new Map<string, string[]>();
+  for (const [name, fingerprint] of legacyPiSkills) {
+    const src = `.pi/skills/${name}`;
+    const dst = `.agents/skills/${name}`;
+    if (!isLocalPiPath(cwd, src)) {
+      if (!backup) console.log(chalk.yellow(`Kept ${src}: linked path.`));
+      continue;
+    }
+    if (
+      !fs
+        .lstatSync(path.join(cwd, src), { throwIfNoEntry: false })
+        ?.isDirectory()
+    )
+      continue;
+    const expected = [...templates.keys()].filter((key) =>
+      key.startsWith(`${dst}/`),
+    );
+    const skipped = skips.some((skip) =>
+      [src, dst].some(
+        (dir) =>
+          `${dir}/`.startsWith(`${skip.replace(/\/$/, "")}/`) ||
+          skip.startsWith(`${dir}/`),
+      ),
+    );
+    const ready =
+      !skipped &&
+      expected.includes(`${dst}/SKILL.md`) &&
+      expected.every((key) => matchesPiTemplate(cwd, key, templates));
+    const entries: string[] = [];
+    function walk(dir: string): boolean {
+      return fs
+        .readdirSync(path.join(cwd, dir), { withFileTypes: true })
+        .every((entry) => {
+          const file = `${dir}/${entry.name}`;
+          if (entry.isSymbolicLink() || entry.name.includes("\\")) return false;
+          if (entry.isDirectory()) return walk(file);
+          if (!entry.isFile()) return false;
+          entries.push(file.slice(src.length + 1));
+          return true;
+        });
+    }
+    if (
+      ready &&
+      walk(src) &&
+      entries.includes("SKILL.md") &&
+      entries.every((file) => templates.has(`${dst}/${file}`))
+    ) {
+      const hashes = entries
+        .sort()
+        .map(
+          (file) =>
+            [
+              file,
+              computeHash(fs.readFileSync(path.join(cwd, src, file), "utf8")),
+            ] as const,
+        );
+      const known =
+        computeHash(JSON.stringify(hashes)) === fingerprint ||
+        (entries.length === expected.length &&
+          hashes.every(([file, hash]) => {
+            const template = templates.get(`${dst}/${file}`);
+            return template !== undefined && computeHash(template) === hash;
+          }));
+      if (
+        known &&
+        (!backup ||
+          entries.every(
+            (file) =>
+              fs.existsSync(path.join(backup, src, file)) &&
+              fs
+                .readFileSync(path.join(backup, src, file))
+                .equals(fs.readFileSync(path.join(cwd, src, file))),
+          ))
+      ) {
+        files.set(
+          src,
+          entries.map((file) => `${src}/${file}`),
+        );
+        if (!backup)
+          console.log(
+            chalk.cyan(`Duplicate Pi skill: retire ${src} in favor of ${dst}`),
+          );
+        continue;
+      }
+    }
+    console.log(
+      chalk.yellow(
+        `Kept ${src}: review custom files, update.skip, links or missing shared templates.`,
+      ),
+    );
+  }
+  return files;
+}
+
 // A manual move can leave the old receipt and an empty directory behind.
 // Do not retire either until both files match, including after conflict prompts.
 function finishPiHookMigration(
@@ -2517,6 +2658,11 @@ export async function update(options: UpdateOptions): Promise<void> {
   const isDowngrade = cliVsProject < 0;
   const isSameVersion = cliVsProject === 0;
 
+  const piDuplicates =
+    !isDowngrade && !isUnknownVersion && templates.has(PI_ENTRY)
+      ? duplicatePiSkills(cwd, templates, skipPaths)
+      : new Map<string, string[]>();
+
   // Check if we have pending migrations that need to be applied
   const hasPendingMigrations =
     options.migrate &&
@@ -2529,6 +2675,7 @@ export async function update(options: UpdateOptions): Promise<void> {
     changes.autoUpdateFiles.length === 0 &&
     changes.changedFiles.length === 0 &&
     !hasPendingMigrations &&
+    piDuplicates.size === 0 &&
     !hasSafeDeletes
   ) {
     // The "already up to date" exit still has to repair the receipt: this is
@@ -2793,6 +2940,28 @@ export async function update(options: UpdateOptions): Promise<void> {
     hashes,
     skipPaths,
   );
+
+  if (backupDir && piDuplicates.size) {
+    for (const [src, files] of duplicatePiSkills(
+      cwd,
+      templates,
+      skipPaths,
+      backupDir,
+    )) {
+      const planned = piDuplicates.get(src);
+      if (
+        planned?.length !== files.length ||
+        files.some((file, i) => file !== planned[i])
+      )
+        continue;
+      for (const file of files) {
+        fs.unlinkSync(path.join(cwd, file));
+        removeHash(cwd, file);
+        cleanupEmptyDirs(cwd, path.posix.dirname(file));
+        safeDeleted++;
+      }
+    }
+  }
 
   // Append additive config.yaml sections introduced between versions.
   // Sentinel-gated, so users keep their customizations and re-running update
