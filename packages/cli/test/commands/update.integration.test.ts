@@ -1164,6 +1164,115 @@ describe("update() integration", () => {
     );
   });
 
+  describe("Pi legacy hook migration", () => {
+    const legacy = ".pi/hooks/inject-spec-context.py";
+    const hook = ".pi/extensions/trellis/hooks/inject-spec-context.py";
+    const entry = ".pi/extensions/trellis/index.ts";
+
+    beforeEach(async () => {
+      await init({ yes: true, force: true, pi: true });
+      const hashes = removeHashEntry(
+        readHashesV2(hashFilePath()),
+        hook,
+      ) as Record<string, string>;
+      const script = readProjectFile(hook);
+      writeProjectFile(legacy, script);
+      fs.unlinkSync(projectFile(hook));
+      hashes[legacy] = computeHash(script);
+      const oldEntry = readProjectFile(entry).replace(
+        '"extensions", "trellis", "hooks"',
+        '"hooks"',
+      );
+      writeProjectFile(entry, oldEntry);
+      hashes[entry] = computeHash(oldEntry);
+      writeHashesV2(hashFilePath(), hashes);
+    });
+
+    it("previews without pruning and upgrades normally only once", async () => {
+      const before = fs.readFileSync(hashFilePath(), "utf8");
+      const script = readProjectFile(legacy);
+      await update({ dryRun: true });
+      expect(fs.readFileSync(hashFilePath(), "utf8")).toBe(before);
+      expect(readProjectFile(legacy)).toBe(script);
+      await update({});
+      expect(fs.existsSync(projectFile(".pi/hooks"))).toBe(false);
+      expect(readProjectFile(hook)).toBe(script);
+      expect(readProjectFile(entry)).toContain(
+        '"extensions", "trellis", "hooks"',
+      );
+      const after = readHashesV2(hashFilePath());
+      expect(after[legacy]).toBeUndefined();
+      expect(after[hook]).toBe(computeHash(script));
+      await update({});
+      expect(readHashesV2(hashFilePath())).toEqual(after);
+    });
+
+    it("repairs a manual move without writing anything during preview", async () => {
+      writeProjectFile(hook, readProjectFile(legacy));
+      fs.unlinkSync(projectFile(legacy));
+      writeProjectFile(
+        entry,
+        readProjectFile(entry).replace('".pi", "hooks"', '".pi", "extensions", "trellis", "hooks"'),
+      );
+      fs.writeFileSync(versionFilePath(), "0.9.0");
+      const before = fs.readFileSync(hashFilePath(), "utf8");
+      await update({ dryRun: true });
+      expect(fs.readFileSync(versionFilePath(), "utf8")).toBe("0.9.0");
+      expect(fs.readFileSync(hashFilePath(), "utf8")).toBe(before);
+      expect(fs.existsSync(projectFile(".pi/hooks"))).toBe(true);
+      await update({});
+      expect(readHashesV2(hashFilePath())[legacy]).toBeUndefined();
+      expect(fs.existsSync(projectFile(".pi/hooks"))).toBe(false);
+    });
+
+    it("leaves neighboring files in place when retiring the stock script", async () => {
+      writeProjectFile(".pi/hooks/local.py", "# local");
+      await update({});
+      expect(fs.existsSync(projectFile(legacy))).toBe(false);
+      expect(readProjectFile(".pi/hooks/local.py")).toBe("# local");
+    });
+
+    it("does not switch to a conflicting target script", async () => {
+      const oldEntry = readProjectFile(entry);
+      writeProjectFile(hook, "# local");
+      await update({ skipAll: true });
+      expect(readProjectFile(hook)).toBe("# local");
+      expect(readProjectFile(entry)).toBe(oldEntry);
+      expect(fs.existsSync(projectFile(legacy))).toBe(true);
+    });
+
+    it("preserves unrelated files and modified legacy scripts", async () => {
+      const oldEntry = readProjectFile(entry);
+      writeProjectFile(legacy, "# custom");
+      writeProjectFile(".pi/hooks/local.py", "# local");
+      await update({});
+      expect(readProjectFile(legacy)).toBe("# custom");
+      expect(readProjectFile(entry)).toBe(oldEntry);
+      expect(readProjectFile(".pi/hooks/local.py")).toBe("# local");
+    });
+
+    it.each([entry, hook, legacy])(
+      "retains the old dependency when skipping %s",
+      async (file) => {
+        const script = readProjectFile(legacy);
+        writeProjectFile(
+          ".trellis/config.yaml",
+          `update:\n  skip:\n    - ${file}\n`,
+        );
+        await update({});
+        expect(readProjectFile(legacy)).toBe(script);
+        if (file === hook)
+          expect(readProjectFile(entry)).toContain('".pi", "hooks"');
+      },
+    );
+
+    it("keeps the dependency of a customized extension left in place", async () => {
+      writeProjectFile(entry, readProjectFile(entry) + "\n// custom");
+      await update({ skipAll: true });
+      expect(fs.existsSync(projectFile(legacy))).toBe(true);
+    });
+  });
+
   it("#18 safe-file-delete preserves user-modified deprecated file", async () => {
     await setupProject();
 

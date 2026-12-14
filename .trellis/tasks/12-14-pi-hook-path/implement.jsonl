@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/cli/backend/commands-update.md", "reason": "Pi 模板迁移与升级验证：backend/commands-update"}
+{"file": ".trellis/spec/cli/backend/migrations.md", "reason": "Pi 模板迁移与升级验证：backend/migrations"}
+{"file": ".trellis/spec/cli/backend/filesystem-safety.md", "reason": "Pi 模板迁移与升级验证：backend/filesystem-safety"}
+{"file": ".trellis/spec/cli/unit-test/conventions.md", "reason": "Pi 模板迁移与升级验证：unit-test/conventions"}

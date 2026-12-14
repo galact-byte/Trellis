@@ -864,6 +864,7 @@ Configurator output:
 .agents/skills/<skill>/SKILL.md
 .pi/agents/trellis-<agent>.md
 .pi/extensions/trellis/index.ts
+.pi/extensions/trellis/hooks/inject-spec-context.py
 ```
 
 Runtime script registry:
@@ -875,7 +876,7 @@ _SUBAGENT_CONFIG_DIRS = (..., ".pi", ".zcode")
 
 ### 3. Contracts
 
-Extension-backed platforms MUST NOT receive `.trellis/templates/shared-hooks/*.py` under their config directory. Their hook-equivalent behavior belongs in generated extension source.
+扩展平台通过原生扩展注册事件。Pi 的 `tool_call` 处理器调用扩展内部的 `hooks/inject-spec-context.py` 进行路径匹配；它是私有辅助脚本，不是 Pi 加载的插件。即使 `.pi/hooks/` 是空目录，Pi 也会给出迁移警告。
 
 For Pi Agent:
 
@@ -903,7 +904,7 @@ If `agentCapable` is true, `task.py create` must seed `implement.jsonl` / `check
 | Platform cannot consume JSONL context                                         | Keep it out of `_SUBAGENT_CONFIG_DIRS` even if it has commands/skills                   |
 | Generated extension source is tracked                                         | `collectTemplates()` must include the same path written by `configure{Platform}`        |
 | Extension path contains `spec/` in a skill name such as `trellis-update-spec` | Template hash exclusion must not drop it; only `.trellis/spec/` is user-owned spec data |
-| Platform uses extension hooks                                                 | Do not copy Python hook files into the platform config dir                              |
+| Platform uses extension hooks                                                 | Pi 的规范注入脚本只放在扩展内部，不创建 `.pi/hooks/`                              |
 
 ### 5. Good / Base / Bad Cases
 
@@ -934,7 +935,7 @@ Bad:
 Add or update tests that assert:
 
 - `AI_TOOLS.<platform>` has the expected `configDir`, `cliFlag`, `agentCapable`, `hasHooks`, and `hasPythonHooks`.
-- `configurePlatform("<platform>")` writes every generated file and writes no Python hook files for extension-backed platforms (canonical assertion: `expect(fs.existsSync(".pi/hooks")).toBe(false)` in `test/configurators/platforms.test.ts`).
+- `configurePlatform("pi")` 与 `init --pi` 只生成扩展内部的规范注入脚本，`.pi/hooks/` 不存在。验证首次匹配拦截、重试放行和压缩后重新注入。
 - `collectPlatformTemplates("<platform>")` matches init output paths.
 - `init({ <flag>: true })` creates platform assets and tracks hashes for all generated templates.
 - `get_context.py --mode phase --platform <platform>` routes to sub-agent-capable workflow blocks when `agentCapable` is true.
@@ -952,15 +953,16 @@ for (const [k, v] of collectSharedHooks(".pi/hooks", "pi")) {
 }
 ```
 
-This installs Python hooks into a platform whose hook surface is a TypeScript extension API. (It would not even compile — `pi` is not a `SharedHookPlatform` — which is the intended guard.)
+这会创建 Pi 已废弃的顶层 `hooks/` 目录。
 
 #### Correct
 
 ```typescript
 files.set(".pi/extensions/trellis/index.ts", getExtensionTemplate());
+for (const hook of getSharedHookScriptsForPlatform("pi")) {
+  files.set(`.pi/extensions/trellis/hooks/${hook.name}`, replacePythonCommandLiterals(hook.content));
+}
 ```
-
-Extension-backed platforms keep hook-equivalent behavior in platform-native extension files and test those files as templates.
 
 ---
 

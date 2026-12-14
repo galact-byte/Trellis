@@ -1252,7 +1252,7 @@ function runContextScript(root: string, key: string | null, args: string[]): str
 }
 
 // Path-scoped spec injection reuses the shared Claude-protocol hook
-// (`.pi/hooks/inject-spec-context.py`); Pi only translates its edit/write
+// (`.pi/extensions/trellis/hooks/inject-spec-context.py`); Pi only translates its edit/write
 // calls into PreToolUse payloads and its compaction into a SessionStart reset.
 const SPEC_HOOK_TIMEOUT_MS = 15000;
 
@@ -1263,7 +1263,7 @@ function hooksDisabled(): boolean {
 }
 
 function runSpecHook(root: string, payload: JsonObject): JsonObject | null {
-  const hook = join(root, ".pi", "hooks", "inject-spec-context.py");
+  const hook = join(root, ".pi", "extensions", "trellis", "hooks", "inject-spec-context.py");
   if (!existsSync(hook)) return null;
   try {
     const result = spawnSync('node', [join(root, '.trellis/scripts/python.cjs'), hook], {

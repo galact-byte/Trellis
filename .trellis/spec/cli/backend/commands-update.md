@@ -222,6 +222,8 @@ Order of operations in `commands/update.ts:update` (after the `Proceed?` confirm
 
 3. **`safe-file-delete`** — `commands/update.ts:executeSafeFileDeletes` deletes files in the `delete` action bucket (hash matched, not protected, not in `update.skip` unless bypassed), removes their hash entries, and prunes empty parent directories. `commands/update.ts:collectSafeFileDeletes` first excludes paths owned by the current template snapshot so historical cleanup cannot conflict with a reintroduced template. `migrations.md` covers the full classification matrix.
 
+   Pi 例外：`.pi/hooks/inject-spec-context.py` 是旧扩展运行时依赖。普通 `trellis update` 在模板写入和冲突处理后才校验新入口、脚本及旧文件白名单，删除原版旧脚本并清理空目录。保留旧入口、跳过依赖、文件冲突或目录链接时，不得误删旧依赖。手动迁移且存在旧哈希时，验证新文件后再清理旧记录与空目录。`--dry-run` 不写版本、清单或工作区文件。回归见 `test/commands/update.integration.test.ts` 的 `Pi legacy hook migration`。
+
 4. **New file writes** — straight `mkdir -p` + `writeFileSync`. `.sh` and `.py` get `chmod 755`.
 
 5. **Auto-update writes** — same as new files, but the file already exists.

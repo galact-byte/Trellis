@@ -60,7 +60,7 @@ export function collectPiTemplates(): Map<string, string> {
 
   for (const hook of getSharedHookScriptsForPlatform("pi")) {
     files.set(
-      `.pi/hooks/${hook.name}`,
+      `.pi/extensions/trellis/hooks/${hook.name}`,
       replacePythonCommandLiterals(hook.content),
     );
   }

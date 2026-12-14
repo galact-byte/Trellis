@@ -1489,9 +1489,9 @@ describe("configurePlatform", () => {
       ),
     ).toBe(true);
     // Pi only ships the path-scoped spec hook; no SessionStart/UserPromptSubmit scripts.
-    expect(fs.readdirSync(path.join(tmpDir, ".pi", "hooks"))).toEqual([
-      "inject-spec-context.py",
-    ]);
+    expect(
+      fs.readdirSync(path.join(tmpDir, ".pi/extensions/trellis/hooks")),
+    ).toEqual(["inject-spec-context.py"]);
 
     const extension = fs.readFileSync(
       path.join(tmpDir, ".pi", "extensions", "trellis", "index.ts"),

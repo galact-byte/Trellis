@@ -2197,7 +2197,7 @@ describe("pi path-scoped spec injection", () => {
   function setupPiSpecFixture(): string {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "trellis-pi-spec-")));
     installRuntimeLauncher(root);
-    const hooksDir = join(root, ".pi", "hooks");
+    const hooksDir = join(root, ".pi", "extensions", "trellis", "hooks");
     mkdirSync(hooksDir, { recursive: true });
     writeFileSync(
       join(hooksDir, "inject-spec-context.py"),
@@ -2343,13 +2343,13 @@ describe("pi path-scoped spec injection", () => {
     }
   });
 
-  it("ships the shared spec hook under .pi/hooks and the extension invokes it", () => {
+  it("ships the shared spec hook inside the Trellis extension and the extension invokes it", () => {
     const templates = collectPiTemplates();
-    expect(templates.get(".pi/hooks/inject-spec-context.py")).toContain(
-      "def main()",
-    );
+    expect(
+      templates.get(".pi/extensions/trellis/hooks/inject-spec-context.py"),
+    ).toContain("def main()");
     expect(templates.get(".pi/extensions/trellis/index.ts")).toMatch(
-      /join\(root, "\.pi", "hooks", "inject-spec-context\.py"\)/,
+      /join\(root, "\.pi", "extensions", "trellis", "hooks", "inject-spec-context\.py"\)/,
     );
   });
 });

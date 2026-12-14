@@ -310,6 +310,77 @@ function isProtectedPath(filePath: string): boolean {
   );
 }
 
+const LEGACY_PI_HOOK = ".pi/hooks/inject-spec-context.py";
+const PI_HOOK = ".pi/extensions/trellis/hooks/inject-spec-context.py";
+const PI_ENTRY = ".pi/extensions/trellis/index.ts";
+
+function isLocalPiPath(cwd: string, relative: string): boolean {
+  let current = cwd;
+  for (const part of relative.split("/")) {
+    current = path.join(current, part);
+    if (fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink())
+      return false;
+  }
+  return true;
+}
+
+function matchesPiTemplate(
+  cwd: string,
+  relative: string,
+  templates: Map<string, string>,
+): boolean {
+  const expected = templates.get(relative);
+  if (!expected || !isLocalPiPath(cwd, relative)) return false;
+  const file = path.join(cwd, relative);
+  return (
+    fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() === true &&
+    computeHash(fs.readFileSync(file, "utf8")) === computeHash(expected)
+  );
+}
+
+// A manual move can leave the old receipt and an empty directory behind.
+// Do not retire either until both files match, including after conflict prompts.
+function finishPiHookMigration(
+  cwd: string,
+  migration: SafeFileDeleteClassified | undefined,
+  templates: Map<string, string>,
+  hashes: TemplateHashes,
+  skipPaths: string[],
+): number {
+  if (!migration) return 0;
+  const manual = migration.action === "skip-missing" && hashes[LEGACY_PI_HOOK];
+  if (migration.action !== "delete" && !manual) return 0;
+  let deleted = 0;
+  if (
+    isLocalPiPath(cwd, LEGACY_PI_HOOK) &&
+    matchesPiTemplate(cwd, PI_ENTRY, templates) &&
+    matchesPiTemplate(cwd, PI_HOOK, templates)
+  ) {
+    if (manual && !fs.existsSync(path.join(cwd, LEGACY_PI_HOOK))) {
+      removeHash(cwd, LEGACY_PI_HOOK);
+      cleanupEmptyDirs(cwd, ".pi/hooks");
+    } else if (!manual) {
+      const current = collectSafeFileDeletes(
+        [migration.item],
+        cwd,
+        skipPaths,
+        new Set(),
+      );
+      deleted = executeSafeFileDeletes(current, cwd);
+    }
+  }
+  if (fs.existsSync(path.join(cwd, ".pi/hooks"))) warnLegacyPiHooks();
+  return deleted;
+}
+
+function warnLegacyPiHooks(): void {
+  console.log(
+    chalk.yellow(
+      "Kept .pi/hooks/: review custom files and update.skip, then migrate remaining hooks to Pi extensions.",
+    ),
+  );
+}
+
 /** Classified safe-file-delete item with reason */
 interface SafeFileDeleteClassified {
   item: MigrationItem;
@@ -354,6 +425,10 @@ function collectSafeFileDeletes(
   for (const item of safeDeletes) {
     const fullPath = path.join(cwd, item.from);
 
+    if (item.from === LEGACY_PI_HOOK && !isLocalPiPath(cwd, item.from)) {
+      results.push({ item, action: "skip-protected" });
+      continue;
+    }
     // Check: file exists?
     if (!fs.existsSync(fullPath)) {
       results.push({ item, action: "skip-missing" });
@@ -2211,6 +2286,7 @@ export async function update(options: UpdateOptions): Promise<void> {
       cwd,
       [...configuredPlatforms],
       hashes,
+      { persist: !options.dryRun },
     );
     if (prune.pruned.length > 0) {
       console.log(
@@ -2259,8 +2335,27 @@ export async function update(options: UpdateOptions): Promise<void> {
     new Set(templates.keys()),
     breakingBypass,
   );
-  const hasSafeDeletes =
-    safeFileDeletes.filter((c) => c.action === "delete").length > 0;
+  const piHook = safeFileDeletes.find((c) => c.item.from === LEGACY_PI_HOOK);
+  if (piHook && piHook.action !== "skip-missing") {
+    // Do not switch the extension to a skipped, deleted or conflicting script.
+    const target = path.join(cwd, PI_HOOK);
+    if (
+      piHook.action !== "delete" ||
+      !templates.has(PI_HOOK) ||
+      !templates.has(PI_ENTRY) ||
+      !isLocalPiPath(cwd, PI_HOOK) ||
+      !isLocalPiPath(cwd, PI_ENTRY) ||
+      (fs.existsSync(target)
+        ? !matchesPiTemplate(cwd, PI_HOOK, templates)
+        : hashes[PI_HOOK])
+    ) {
+      templates.delete(PI_ENTRY);
+      templates.delete(PI_HOOK);
+      piHook.action = "skip-protected";
+    }
+    if (piHook.action === "skip-protected") warnLegacyPiHooks();
+  }
+  const hasSafeDeletes = safeFileDeletes.some((c) => c.action === "delete");
 
   // Check for pending regular migrations (skip if unknown version)
   let pendingMigrations = isUnknownVersion
@@ -2439,15 +2534,17 @@ export async function update(options: UpdateOptions): Promise<void> {
     // The "already up to date" exit still has to repair the receipt: this is
     // exactly the clean tree where every file is `unchanged`, so it is the run
     // where a wrong entry would otherwise be skipped again.
-    if (!options.dryRun && unchangedFileHashRepairs.size > 0) {
-      updateHashes(cwd, unchangedFileHashRepairs);
+    if (!options.dryRun) {
+      finishPiHookMigration(cwd, piHook, templates, hashes, skipPaths);
+      if (unchangedFileHashRepairs.size > 0)
+        updateHashes(cwd, unchangedFileHashRepairs);
     }
 
     if (isSameVersion) {
       console.log(chalk.green("✓ Already up to date!"));
     } else {
       // Version changed but no file changes needed — still update the version stamp
-      updateVersionFile(cwd);
+      if (!options.dryRun) updateVersionFile(cwd);
       if (isUpgrade) {
         console.log(
           chalk.green(
@@ -2600,7 +2697,10 @@ export async function update(options: UpdateOptions): Promise<void> {
   // Execute safe-file-delete (after backup, before template writes)
   let safeDeleted = 0;
   if (hasSafeDeletes) {
-    safeDeleted = executeSafeFileDeletes(safeFileDeletes, cwd);
+    safeDeleted = executeSafeFileDeletes(
+      safeFileDeletes.filter((c) => c !== piHook),
+      cwd,
+    );
     if (safeDeleted > 0) {
       console.log(
         chalk.cyan(`\nCleaned up ${safeDeleted} deprecated command file(s)`),
@@ -2685,6 +2785,14 @@ export async function update(options: UpdateOptions): Promise<void> {
       }
     }
   }
+
+  safeDeleted += finishPiHookMigration(
+    cwd,
+    piHook,
+    templates,
+    hashes,
+    skipPaths,
+  );
 
   // Append additive config.yaml sections introduced between versions.
   // Sentinel-gated, so users keep their customizations and re-running update

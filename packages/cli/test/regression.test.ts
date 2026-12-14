@@ -10829,11 +10829,11 @@ describe("regression: pi uses TypeScript extension assets instead of Python hook
     expect(templates).toBeInstanceOf(Map);
     const keys = [...(templates ?? new Map()).keys()];
     expect(keys.filter((key) => key.endsWith(".py"))).toEqual([
-      ".pi/hooks/inject-spec-context.py",
+      ".pi/extensions/trellis/hooks/inject-spec-context.py",
     ]);
-    expect(fs.readdirSync(path.join(tmpDir, ".pi", "hooks"))).toEqual([
-      "inject-spec-context.py",
-    ]);
+    expect(
+      fs.readdirSync(path.join(tmpDir, ".pi/extensions/trellis/hooks")),
+    ).toEqual(["inject-spec-context.py"]);
   });
 
   it("installs a subagent-capable extension and pull-based agent context", () => {

@@ -1,0 +1,17 @@
+{
+  "version": "0.10.1",
+  "description": "将 Pi 规范注入脚本移入 Trellis 扩展，避免触发旧 hooks 目录警告。",
+  "breaking": false,
+  "recommendMigrate": false,
+  "migrations": [
+    {
+      "type": "safe-file-delete",
+      "from": ".pi/hooks/inject-spec-context.py",
+      "description": "Retire the stock Pi hook after installing its extension-local replacement.",
+      "allowed_hashes": [
+        "d3447f04fa299e1715d46ce6cd9016e47be14a777c5f2819d7261d7e61e06ba1"
+      ]
+    }
+  ],
+  "notes": "普通更新自动迁移原版脚本。若 .pi/hooks/ 中仍有自定义文件，请按 Pi 扩展迁移说明人工处理。"
+}
