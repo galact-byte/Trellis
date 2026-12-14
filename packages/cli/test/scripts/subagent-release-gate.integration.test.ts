@@ -185,6 +185,14 @@ describe.skipIf(!python)(
       expect(r.stdout).toContain("GATE PRD");
     });
 
+    it.each(refusals)("rejects non-affirmative intent: %s", (text) => {
+      const result = runHook(
+        { subagent_type: "trellis-check", prompt: "Check it" },
+        { transcript: writeTranscript([userLine(text)]) },
+      );
+      expect(decision(result)).toBe("deny");
+    });
+
     it("requires affirmative intent and prioritizes refusal over design", () => {
       const check = (text: string) =>
         decision(
@@ -193,7 +201,6 @@ describe.skipIf(!python)(
             { transcript: writeTranscript([userLine(text)]) },
           ),
         );
-      for (const text of refusals) expect.soft(check(text), text).toBe("deny");
       expect.soft(check(reviewRequest)).toBe("allow");
       expect.soft(check("为什么又派了子代理？")).toBe("deny");
       expect.soft(check("不需要独立检查")).toBe("deny");

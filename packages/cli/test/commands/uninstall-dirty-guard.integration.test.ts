@@ -38,7 +38,7 @@ function has(cmd: string, args: string[]): boolean {
     return false;
   }
 }
-const canRun = has("git", ["--version"]) && has("python3", ["--version"]);
+const canRun = has("git", ["--version"]) && has(process.platform === "win32" ? "python" : "python3", ["--version"]);
 
 // eslint-disable-next-line @typescript-eslint/no-empty-function
 const noop = () => {};

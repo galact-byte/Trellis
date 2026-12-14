@@ -32,6 +32,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { testPython } from "../test-python.js";
 
 const TEMPLATE_SCRIPTS = path.resolve(
   __dirname,
@@ -44,7 +45,7 @@ const HOOK_PATH = path.resolve(
 
 function hasPython(): boolean {
   try {
-    execFileSync("python3", ["--version"], { stdio: "ignore" });
+    execFileSync(testPython, ["--version"], { stdio: "ignore" });
     return true;
   } catch {
     return false;
@@ -144,7 +145,7 @@ REPO_ROOT = Path(${JSON.stringify(tmp)})
 ${code}
 `;
   fs.writeFileSync(probePath, script, "utf-8");
-  const r = spawnSync("python3", [probePath], { cwd: tmp, encoding: "utf-8" });
+  const r = spawnSync(testPython, [probePath], { cwd: tmp, encoding: "utf-8" });
   return {
     status: r.status,
     stdout: r.stdout.replaceAll("\r\n", "\n"),
@@ -188,7 +189,7 @@ REPO_ROOT = Path(${JSON.stringify(tmp)})
 ${code}
 `;
   fs.writeFileSync(probePath, script, "utf-8");
-  const r = spawnSync("python3", [probePath], { cwd: tmp, encoding: "utf-8" });
+  const r = spawnSync(testPython, [probePath], { cwd: tmp, encoding: "utf-8" });
   return {
     status: r.status,
     stdout: r.stdout.replaceAll("\r\n", "\n"),
@@ -253,7 +254,7 @@ function runHook(
     Object.entries(env).filter(([key]) => !identityBearing.test(key)),
   );
   Object.assign(cleanEnv, extraEnv);
-  const r = spawnSync("python3", [HOOK_PATH], {
+  const r = spawnSync(testPython, [HOOK_PATH], {
     cwd: tmp,
     encoding: "utf-8",
     input,
@@ -354,7 +355,7 @@ function runGetContext(
   args: string[],
 ): { status: number | null; stdout: string; stderr: string } {
   const r = spawnSync(
-    "python3",
+    testPython,
     [path.join(tmp, ".trellis", "scripts", "get_context.py"), ...args],
     { cwd: tmp, encoding: "utf-8" },
   );
@@ -2427,7 +2428,7 @@ print(f"v={rec['v']} version={STATE_VERSION} reset={rec['reset']}")
       // pull mode this test drives is the user-visible symptom.
       const repoRoot = path.resolve(__dirname, "../../../..");
       const r = spawnSync(
-        "python3",
+        testPython,
         [
           path.join(repoRoot, ".trellis", "scripts", "get_context.py"),
           "--mode",

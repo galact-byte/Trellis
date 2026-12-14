@@ -16,6 +16,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { testPython } from "../test-python.js";
 
 const TEMPLATE_SCRIPTS = path.resolve(
   __dirname,
@@ -28,7 +29,7 @@ const SHARED_HOOKS = path.resolve(
 
 function hasPython(): boolean {
   try {
-    execFileSync("python3", ["--version"], { stdio: "ignore" });
+    execFileSync(testPython, ["--version"], { stdio: "ignore" });
     return true;
   } catch {
     return false;
@@ -64,7 +65,7 @@ function runHook(
   platformEnvVar: string,
 ): { stdout: string; status: number | null } {
   const r = spawnSync(
-    "python3",
+    testPython,
     [path.join(SHARED_HOOKS, script)],
     {
       cwd: tmp,

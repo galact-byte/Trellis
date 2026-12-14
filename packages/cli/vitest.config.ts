@@ -3,6 +3,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     testTimeout: 10_000,
+    ...(process.platform === "win32" && { maxWorkers: 1 }),
     include: ["test/**/*.test.ts"],
     exclude: ["third/**", "node_modules/**"],
     setupFiles: ["./test/setup.ts"],

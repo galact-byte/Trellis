@@ -22,6 +22,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { testPython } from "../test-python.js";
 
 const TEMPLATE_SCRIPTS = path.resolve(
   __dirname,
@@ -30,7 +31,7 @@ const TEMPLATE_SCRIPTS = path.resolve(
 
 function hasPython(): boolean {
   try {
-    execFileSync("python3", ["--version"], { stdio: "ignore" });
+    execFileSync(testPython, ["--version"], { stdio: "ignore" });
     return true;
   } catch {
     return false;
@@ -81,7 +82,7 @@ const DRIVER = [
 ].join("\n");
 
 function resolve(tmp: string, taskDir: string | null): string {
-  const r = spawnSync("python3", ["-c", DRIVER, tmp, taskDir ?? ""], {
+  const r = spawnSync(testPython, ["-c", DRIVER, tmp, taskDir ?? ""], {
     cwd: tmp,
     encoding: "utf-8",
   });
@@ -170,7 +171,7 @@ describe.skipIf(!hasPython())("layered workflow default resolution", () => {
       config: "default_workflow: tdd\n",
       taskWorkflow: "../../etc/passwd",
     });
-    const r = spawnSync("python3", ["-c", DRIVER, tmp, taskDir ?? ""], {
+    const r = spawnSync(testPython, ["-c", DRIVER, tmp, taskDir ?? ""], {
       cwd: tmp,
       encoding: "utf-8",
     });
@@ -188,7 +189,7 @@ describe.skipIf(!hasPython())("layered workflow default resolution", () => {
     const env = { ...process.env, TRELLIS_CONTEXT_ID: "workflow-command-test" };
     const taskScript = path.join(tmp, ".trellis", "scripts", "task.py");
     const create = spawnSync(
-      "python3",
+      testPython,
       [
         taskScript,
         "create",
@@ -214,7 +215,7 @@ describe.skipIf(!hasPython())("layered workflow default resolution", () => {
       "channel",
     );
 
-    const change = spawnSync("python3", [taskScript, "workflow", "tdd"], {
+    const change = spawnSync(testPython, [taskScript, "workflow", "tdd"], {
       cwd: tmp,
       encoding: "utf-8",
       env,
@@ -222,7 +223,7 @@ describe.skipIf(!hasPython())("layered workflow default resolution", () => {
     expect(change.status, change.stderr).toBe(0);
     expect(JSON.parse(fs.readFileSync(taskJson, "utf-8")).workflow).toBe("tdd");
 
-    const clear = spawnSync("python3", [taskScript, "workflow", "--clear"], {
+    const clear = spawnSync(testPython, [taskScript, "workflow", "--clear"], {
       cwd: tmp,
       encoding: "utf-8",
       env,

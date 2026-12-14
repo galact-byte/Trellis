@@ -18,6 +18,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { testPython } from "../test-python.js";
 
 const TEMPLATE_SCRIPTS = path.resolve(
   __dirname,
@@ -44,7 +45,7 @@ describe("task_context.py Python compatibility", () => {
 
 function hasPython(): boolean {
   try {
-    execFileSync("python3", ["--version"], { stdio: "ignore" });
+    execFileSync(testPython, ["--version"], { stdio: "ignore" });
     return true;
   } catch {
     return false;
@@ -77,7 +78,7 @@ spec.loader.exec_module(mod)
 ${code}
 `;
   fs.writeFileSync(probePath, script, "utf-8");
-  const r = spawnSync("python3", [probePath], {
+  const r = spawnSync(testPython, [probePath], {
     cwd: tmp,
     encoding: "utf-8",
   });
@@ -98,7 +99,7 @@ REPO_ROOT = Path(${JSON.stringify(tmp)})
 ${code}
 `;
   fs.writeFileSync(probePath, script, "utf-8");
-  const r = spawnSync("python3", [probePath], {
+  const r = spawnSync(testPython, [probePath], {
     cwd: tmp,
     encoding: "utf-8",
   });
@@ -129,7 +130,7 @@ function runTaskValidate(
   taskDir: string,
 ): { status: number | null; stdout: string; stderr: string } {
   const r = spawnSync(
-    "python3",
+    testPython,
     [path.join(tmp, ".trellis", "scripts", "task.py"), "validate", taskDir],
     { cwd: tmp, encoding: "utf-8" },
   );
@@ -223,7 +224,7 @@ print(get_context_injection_limits(Path(${JSON.stringify(tmp)}))["max_file_bytes
 `,
           "utf-8",
         );
-        const r = spawnSync("python3", [probePath], {
+        const r = spawnSync(testPython, [probePath], {
           cwd: tmp,
           encoding: "utf-8",
         });
@@ -251,7 +252,7 @@ print(get_context_injection_limits(Path(${JSON.stringify(tmp)}))["max_artifact_b
 `,
           "utf-8",
         );
-        const r = spawnSync("python3", [probePath], {
+        const r = spawnSync(testPython, [probePath], {
           cwd: tmp,
           encoding: "utf-8",
         });
@@ -869,7 +870,7 @@ print("all-valid")
           "print('ERRORS=%d' % errors)",
         ].join("\n");
 
-        const r = spawnSync("python3", ["-c", harness], {
+        const r = spawnSync(testPython, ["-c", harness], {
           cwd: tmp,
           encoding: "utf-8",
         });

@@ -2140,26 +2140,28 @@ describe("pi extension dispatch_mode", () => {
     expect(runtimeContext).not.toContain("DISPATCH the trellis-implement");
   });
 
-  it("treats an invalid or empty dispatch_mode as inline, like common.config", () => {
-    for (const value of ['"manual"', '""', ""]) {
+  it.each(['"manual"', '""', ""])(
+    "treats dispatch_mode %j as inline, like common.config",
+    (value) => {
       const { toolNames } = startExtension(
         createInProgressRoot(`dispatch_mode: ${value}\n`),
       );
       expect(toolNames, `dispatch_mode: ${value}`).not.toContain(
         "trellis_subagent",
       );
-    }
-  });
+    },
+  );
 
-  it("keeps auto mode for dispatch_mode auto and the legacy sub-agent alias", () => {
-    for (const value of ["auto", "sub-agent"]) {
+  it.each(["auto", "sub-agent"])(
+    "keeps auto mode for dispatch_mode %s",
+    (value) => {
       const { toolNames, runtimeContext } = startExtension(
         createInProgressRoot(`dispatch_mode: ${value}\n`),
       );
       expect(toolNames, value).toContain("trellis_subagent");
       expect(runtimeContext, value).toContain("DISPATCH the trellis-implement");
-    }
-  });
+    },
+  );
 
   it("ignores codex.dispatch_mode and nested dispatch_mode keys", () => {
     const { toolNames, runtimeContext } = startExtension(

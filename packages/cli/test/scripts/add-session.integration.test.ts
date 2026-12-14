@@ -19,6 +19,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { testPython } from "../test-python.js";
 
 const TEMPLATE_SCRIPTS = path.resolve(
   __dirname,
@@ -29,7 +30,7 @@ const DEVELOPER = "tester";
 
 function hasPython(): boolean {
   try {
-    execFileSync("python3", ["--version"], { stdio: "ignore" });
+    execFileSync(testPython, ["--version"], { stdio: "ignore" });
     return true;
   } catch {
     return false;
@@ -72,7 +73,7 @@ function stampTrellis(tmp: string): void {
   // Initialize the developer (creates .developer, journal-1.md, index.md with
   // the auto-update markers) via the real init script.
   const r = spawnSync(
-    "python3",
+    testPython,
     [".trellis/scripts/init_developer.py", DEVELOPER],
     { cwd: tmp, encoding: "utf-8" },
   );
@@ -143,7 +144,7 @@ function tryAddSession(
   extraArgs: string[] = [],
 ): RunResult {
   const r = spawnSync(
-    "python3",
+    testPython,
     [".trellis/scripts/add_session.py", "--title", title, ...extraArgs],
     { cwd: repo, encoding: "utf-8" },
   );
@@ -592,7 +593,7 @@ function markersFor(
     `  'v1': a.render_legacy_marker(a.compute_legacy_fingerprint(payload, ${JSON.stringify(legacyDate)})),`,
     "}))",
   ].join("\n");
-  const r = spawnSync("python3", ["-c", harness], {
+  const r = spawnSync(testPython, ["-c", harness], {
     cwd: repo,
     encoding: "utf-8",
   });

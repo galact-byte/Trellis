@@ -21,6 +21,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { testPython } from "../test-python.js";
 
 const TEMPLATE_SCRIPTS = path.resolve(
   __dirname,
@@ -29,7 +30,7 @@ const TEMPLATE_SCRIPTS = path.resolve(
 
 function hasPython(): boolean {
   try {
-    execFileSync("python3", ["--version"], { stdio: "ignore" });
+    execFileSync(testPython, ["--version"], { stdio: "ignore" });
     return true;
   } catch {
     return false;
@@ -90,7 +91,7 @@ function makeTask(repo: string, name: string, prdBody: string): void {
 
 function runArchive(repo: string, taskName: string): void {
   const r = spawnSync(
-    "python3",
+    testPython,
     [".trellis/scripts/task.py", "archive", taskName],
     { cwd: repo, encoding: "utf-8" },
   );
@@ -246,7 +247,7 @@ describe.skipIf(!hasPython())("task.py archive auto-commit", () => {
     // back to repo_root/src; without the guard this moves the whole source
     // dir into .trellis/tasks/archive/.
     const r = spawnSync(
-      "python3",
+      testPython,
       [".trellis/scripts/task.py", "archive", "src"],
       { cwd: tmp, encoding: "utf-8" },
     );
@@ -277,7 +278,7 @@ describe.skipIf(!hasPython())("task.py archive auto-commit", () => {
     fs.chmodSync(hookPath, 0o755);
 
     const r = spawnSync(
-      "python3",
+      testPython,
       [".trellis/scripts/task.py", "archive", "tracked"],
       { cwd: tmp, encoding: "utf-8" },
     );

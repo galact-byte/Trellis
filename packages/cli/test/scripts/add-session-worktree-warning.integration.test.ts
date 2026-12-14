@@ -14,6 +14,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { testPython } from "../test-python.js";
 
 const TEMPLATE_SCRIPTS = path.resolve(
   __dirname,
@@ -24,7 +25,7 @@ const DEVELOPER = "tester";
 
 function hasPython(): boolean {
   try {
-    execFileSync("python3", ["--version"], { stdio: "ignore" });
+    execFileSync(testPython, ["--version"], { stdio: "ignore" });
     return true;
   } catch {
     return false;
@@ -57,7 +58,7 @@ function setupRepo(tmp: string, autoCommit: boolean): void {
   );
 
   const r = spawnSync(
-    "python3",
+    testPython,
     [".trellis/scripts/init_developer.py", DEVELOPER],
     { cwd: tmp, encoding: "utf-8" },
   );
@@ -76,7 +77,7 @@ function runAddSession(
   repo: string,
 ): { status: number; stdout: string; stderr: string } {
   const r = spawnSync(
-    "python3",
+    testPython,
     [".trellis/scripts/add_session.py", "--title", "parallel session", "--no-commit"],
     { cwd: repo, encoding: "utf-8" },
   );
@@ -127,7 +128,7 @@ describe.skipIf(!hasPython())("add_session.py worktree warning", () => {
     );
 
     const r = spawnSync(
-      "python3",
+      testPython,
       [
         ".trellis/scripts/add_session.py",
         "--title",
@@ -156,7 +157,7 @@ describe.skipIf(!hasPython())("add_session.py worktree warning", () => {
     );
 
     const r = spawnSync(
-      "python3",
+      testPython,
       [
         ".trellis/scripts/add_session.py",
         "--title",
