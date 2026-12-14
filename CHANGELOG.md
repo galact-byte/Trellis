@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.10.1（2026-12-14）
+
+- Pi 的规范注入脚本移入 Trellis 扩展内部，避免启动时出现旧版 `.pi/hooks/` 目录警告。已有项目运行 `trellis update` 即可迁移原版脚本，无需 `--migrate`。如果旧目录中有自定义文件，Trellis 会保留这些文件并提示手动处理。
+- 修复 `trellis update --dry-run` 在部分情况下改写项目版本号或模板哈希清单的问题。
+
+[完整变更](https://github.com/galact-byte/Trellis/compare/v0.10.0...v0.10.1)
+
 ## 0.10.0（2026-12-13）
 
 ### 把工作记录和项目代码分开管理
