@@ -129,7 +129,9 @@ async function sleep(ms) {
 }
 
 async function retry(label, fn) {
-  const attempts = 6;
+  // npm versions and dist-tags can take several minutes to propagate independently.
+  const intervalMs = 30_000;
+  const attempts = 1 + (10 * 60_000) / intervalMs;
   let lastError;
   for (let i = 1; i <= attempts; i += 1) {
     try {
@@ -138,9 +140,9 @@ async function retry(label, fn) {
       lastError = err;
       if (i === attempts) break;
       console.error(
-        `${YELLOW}! ${label} not visible yet; retrying (${i}/${attempts})${RESET}`,
+        `${YELLOW}! ${label} not visible yet; retrying in ${intervalMs / 1000}s (${i}/${attempts})${RESET}`,
       );
-      await sleep(10_000);
+      await sleep(intervalMs);
     }
   }
   throw lastError;
