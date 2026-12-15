@@ -1219,6 +1219,7 @@ describe("update() integration", () => {
 
   describe("Pi legacy hook migration", () => {
     const legacy = ".pi/hooks/inject-spec-context.py";
+    let currentHook: string;
     const hook = ".pi/extensions/trellis/hooks/inject-spec-context.py";
     const entry = ".pi/extensions/trellis/index.ts";
 
@@ -1228,7 +1229,12 @@ describe("update() integration", () => {
         readHashesV2(hashFilePath()),
         hook,
       ) as Record<string, string>;
-      const script = readProjectFile(hook);
+      currentHook = readProjectFile(hook);
+      // The migration only retires the exact hook shipped before 0.10.1.
+      const script = fs.readFileSync(
+        new URL("../fixtures/pi-hook-0.10.0.py.txt", import.meta.url),
+        "utf8",
+      );
       writeProjectFile(legacy, script);
       fs.unlinkSync(projectFile(hook));
       hashes[legacy] = computeHash(script);
@@ -1249,19 +1255,19 @@ describe("update() integration", () => {
       expect(readProjectFile(legacy)).toBe(script);
       await update({});
       expect(fs.existsSync(projectFile(".pi/hooks"))).toBe(false);
-      expect(readProjectFile(hook)).toBe(script);
+      expect(readProjectFile(hook)).toBe(currentHook);
       expect(readProjectFile(entry)).toContain(
         '"extensions", "trellis", "hooks"',
       );
       const after = readHashesV2(hashFilePath());
       expect(after[legacy]).toBeUndefined();
-      expect(after[hook]).toBe(computeHash(script));
+      expect(after[hook]).toBe(computeHash(currentHook));
       await update({});
       expect(readHashesV2(hashFilePath())).toEqual(after);
     });
 
     it("repairs a manual move without writing anything during preview", async () => {
-      writeProjectFile(hook, readProjectFile(legacy));
+      writeProjectFile(hook, currentHook);
       fs.unlinkSync(projectFile(legacy));
       writeProjectFile(
         entry,

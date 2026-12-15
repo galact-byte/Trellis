@@ -105,6 +105,12 @@ paths:
 
 Claude Code、Codex、OpenCode 和 Pi 编辑匹配文件时会自动载入这份规范。规则变化时直接更新原文；整份替换时，在旧文件头写入 `status: superseded` 和 `superseded_by: <新文件>`，避免继续注入旧规则。
 
+## 更改全局数据目录
+
+默认使用 `~/.trellis`。要把工作区登记、模板来源与缓存、频道、规范注入状态和消融数据放在其他磁盘，请将 `TRELLIS_HOME` 设为绝对路径，例如 `D:\Tools\TrellisData`。项目内的 `.trellis` 不会移动。`TRELLIS_CHANNEL_ROOT`、`TRELLIS_SPEC_STATE_DIR` 和 `TRELLIS_ABLATION_STATE_ROOT` 仍优先于全局设置。
+
+已有数据不会自动迁移。先升级 CLI 和各项目脚本，停止正在写入的任务，备份并完整复制原目录到空目标目录，核对文件后再设置用户环境变量。重启终端和编辑器，用 `trellis workspace list` 核对登记信息。旧版工具仍会写入默认目录，确认没有旧版在用前请保留备份。
+
 ## 升级已有项目
 
 先升级全局 CLI，再进入每个项目根目录预览变更：
@@ -175,6 +181,10 @@ trellis workspace restore --root ../records --name demo --project ./demo
 <summary><strong>控制子代理的使用</strong></summary>
 
 默认在主会话实现和检查。带 `design.md` 的复杂任务可在收尾时进行一次独立检查；多个互相独立的子任务可以并行处理；你也可以在最近一条消息中明确要求使用子代理。
+
+在 Pi 交互终端里，获准派发的子任务默认在后台运行。你可以继续提问，也可以让主代理查看进度或取消指定任务。任务结束后，Pi 会通知主代理收取结果。独立调查可以并行，可能改动同一工作区的实现和检查按顺序执行。退出、重载或切换会话会停止后台任务，请先收取需要保留的结果。
+
+自动化调用 `trellis_subagent` 时，使用 `background: false` 可直接等待最终结果。非交互模式默认前台运行。后台调用返回 `job` 标识；`action: status` 列出任务，`action: wait` 或 `action: cancel` 配合 `job` 收取结果或取消任务。
 
 Pi 和 Oh My Pi 由子代理工具判断是否满足条件。Claude Code 由 PreToolUse 钩子判断，单次钩子无法识别同批并行调用，因此不能仅凭并行条件放行。其他平台由工作流说明约束。
 

@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import os from "node:os";
+import { trellisHome } from "@galact-byte/trellis-core";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { writeFileAtomic } from "../utils/atomic-write.js";
@@ -50,7 +50,7 @@ function location(project: string, options: Options): string {
   segment(name);
   const dest = path.resolve(root, name);
   safePath(dest);
-  for (const base of [project, path.join(os.homedir(), ".trellis")]) {
+  for (const base of [project, trellisHome()]) {
     const a = fold(base + path.sep),
       b = fold(dest + path.sep);
     if (a.startsWith(b) || b.startsWith(a))
@@ -197,7 +197,7 @@ function locked<T>(
   }
 }
 export function workspace(command: string, options: Options = {}): Result {
-  const dir = path.join(os.homedir(), ".trellis");
+  const dir = trellisHome();
   const registry = path.join(dir, "workspaces.json");
   safePath(registry);
   const project = path.resolve(options.project ?? process.cwd());

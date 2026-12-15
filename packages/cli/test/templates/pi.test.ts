@@ -38,6 +38,9 @@ interface RegisteredPiTool {
   execute: (
     id: string,
     input: {
+      action?: string;
+      job?: string;
+      background?: boolean;
       agent?: string;
       prompt?: string;
       mode?: "single" | "parallel" | "chain";
@@ -139,6 +142,7 @@ function evaluateExtension<T>(
   Object.defineProperty(sandboxProcess, "env", { value: sandboxEnv });
   const sandbox = vm.createContext({
     Buffer,
+    AbortController,
     console,
     exports: moduleObject.exports,
     module: moduleObject,
@@ -1291,6 +1295,106 @@ fallbackModels:
       expect(noParent.PI_SUBAGENT_CHILD).toBe("1");
       expect(noParent.PI_SUBAGENT_PARENT_SESSION).toBeUndefined();
       expect(noParent.TRELLIS_CONTEXT_ID).toBeUndefined();
+    });
+
+    it("settles background jobs once and isolates shutdown from later notifications", async () => {
+      const root = createMinimalTrellisRoot();
+      const cli = join(root, "child.cjs");
+      const ctx = {
+        cwd: root,
+        mode: "tui",
+        sessionManager: { getSessionId: () => "bg" },
+      };
+      const sendMessage = vi.fn();
+      const hooks = new Map<
+        string,
+        (event: unknown, ctx?: unknown) => unknown
+      >();
+      let tool!: RegisteredPiTool;
+      mkdirSync(join(root, ".pi/agents"), { recursive: true });
+      writeFileSync(join(root, ".pi/agents/trellis-research.md"), "Research");
+      const success =
+        'console.log(JSON.stringify({type:"agent_end",messages:[{role:"assistant",content:[{type:"text",text:"finished"}]}]}))';
+      writeFileSync(cli, success);
+      const host = {
+        sendMessage,
+        registerTool(t: unknown) {
+          tool = t as RegisteredPiTool;
+        },
+        on(name: string, handler: (event: unknown, ctx?: unknown) => unknown) {
+          hooks.set(name, handler);
+        },
+      };
+      const run = (input: Parameters<RegisteredPiTool["execute"]>[1]) =>
+        tool
+          .execute("id", input, undefined, undefined, ctx)
+          .then((r) => r.content[0]?.text ?? "");
+      const request = { agent: "trellis-research", prompt: "Read" };
+      try {
+        loadExtensionInternals(root, {
+          TRELLIS_PI_CLI_JS: cli,
+        }).trellisExtension(host);
+        hooks.get("before_agent_start")?.({ prompt: "用子代理调查" }, ctx);
+        expect(await run({ ...request, background: false })).toBe("finished");
+        const job = JSON.parse(await run(request)).job;
+        expect(
+          hooks.get("tool_call")?.(
+            { toolName: "bash", input: { command: "python task.py finish" } },
+            ctx,
+          ),
+        ).toMatchObject({ block: true });
+        await expect(
+          tool.execute("other", { action: "wait", job }, undefined, undefined, {
+            ...ctx,
+            sessionManager: { getSessionId: () => "other" },
+          }),
+        ).rejects.toThrow("Unknown");
+        expect(job).toBeTruthy();
+        await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+        expect(await run({ action: "wait", job })).toContain("finished");
+        expect(await run({ action: "status" })).not.toContain(job);
+        writeFileSync(cli, "process.exit(1)");
+        const failed = JSON.parse(await run(request)).job;
+        expect(await run({ action: "wait", job: failed })).toContain("failed");
+        writeFileSync(cli, "setTimeout(()=>{}, 5000)");
+        const slow = JSON.parse(await run(request)).job;
+        expect(await run({ action: "status" })).toContain(slow);
+        await expect(
+          run({
+            ...request,
+            mode: "parallel",
+            prompts: ["a", "b", "c", "d", "e", "f"],
+          }),
+        ).rejects.toThrow("excess dispatch");
+        const controller = new AbortController();
+        const waiting = tool.execute(
+          "wait",
+          { action: "wait", job: slow },
+          controller.signal,
+          undefined,
+          ctx,
+        );
+        controller.abort();
+        await expect(waiting).rejects.toThrow("Wait interrupted");
+        expect(await run({ action: "cancel", job: slow })).toContain(
+          "cancelled",
+        );
+        await expect(run({ action: "wait", job: slow })).rejects.toThrow(
+          "Unknown",
+        );
+        expect(
+          hooks.get("tool_call")?.(
+            { toolName: "bash", input: { command: "python task.py finish" } },
+            ctx,
+          ),
+        ).toBeUndefined();
+        await run(request);
+        await hooks.get("session_shutdown")?.({});
+        expect(sendMessage).toHaveBeenCalledTimes(1);
+      } finally {
+        await hooks.get("session_shutdown")?.({});
+        rmSync(root, { recursive: true, force: true });
+      }
     });
 
     it("injects serving parent env into the spawned headless pi process", async () => {

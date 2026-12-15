@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-import os from "node:os";
+import { trellisHome } from "../../../trellis-home.js";
 import path from "node:path";
 
 import {
@@ -13,7 +13,7 @@ import {
 export function channelRoot(): string {
   const env = process.env.TRELLIS_CHANNEL_ROOT;
   if (env && env.length > 0) return path.resolve(env);
-  return path.join(os.homedir(), ".trellis", "channels");
+  return path.join(trellisHome(), "channels");
 }
 
 function projectIdentity(cwd: string): string {

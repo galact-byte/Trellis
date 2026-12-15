@@ -120,7 +120,10 @@ def get_max_journal_lines(repo_root: Path | None = None) -> int:
 
 def skip_workspace_commit(repo_root: Path, *, notify: bool = True) -> bool:
     """Keep machine-local bindings out of shared project configuration."""
-    registry = Path.home() / '.trellis' / 'workspaces.json'
+    home = os.environ.get('TRELLIS_HOME', '').strip()
+    if home and not Path(home).is_absolute():
+        raise ValueError('TRELLIS_HOME must be an absolute path')
+    registry = (Path(home) if home else Path.home() / '.trellis') / 'workspaces.json'
     try:
         entries = json.loads(registry.read_text(encoding='utf-8'))
         root = os.path.normcase(str(repo_root.resolve()))

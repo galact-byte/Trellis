@@ -10,7 +10,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
+import { trellisHome } from "@galact-byte/trellis-core";
 import path from "node:path";
 import { z } from "zod";
 
@@ -287,7 +287,7 @@ export function getAblationStateRoot(): string {
   if (override && override.trim().length > 0) {
     return path.resolve(override);
   }
-  return path.join(os.homedir(), ".trellis", "ablations", "v1");
+  return path.join(trellisHome(), "ablations", "v1");
 }
 
 export function getTransactionPaths(

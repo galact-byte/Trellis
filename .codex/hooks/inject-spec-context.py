@@ -52,7 +52,7 @@ unwritable state dir → stateless: no state IO at all, every hit is a TICKET
 (circuit breaker — never a FULL re-emission loop).
 
 State: user-global, out of the repo, one append-only JSONL file per identity
-under ${TRELLIS_SPEC_STATE_DIR:-~/.trellis/spec-inject}/<project16>/<identity>.jsonl.
+under ${TRELLIS_SPEC_STATE_DIR:-${TRELLIS_HOME:-~/.trellis}/spec-inject}/<project16>/<identity>.jsonl.
 SessionStart(clear|compact) appends an opaque reset marker to the base session
 shard; parent and subagent emission histories stay separate but observe that
 shared marker. A best-effort fcntl lock is held across read→decide→append;
@@ -137,7 +137,6 @@ DEFAULT_REFRESH_WINDOW_SECONDS = 2700
 
 # State-file base dir (overridable for tests / hermeticity) and GC policy.
 STATE_ENV_DIR = "TRELLIS_SPEC_STATE_DIR"
-STATE_DEFAULT_DIR = "~/.trellis/spec-inject"
 GC_MARKER = ".last-gc"
 GC_INTERVAL_SECONDS = 60 * 60          # GC runs at most once per hour
 STATE_MAX_AGE_SECONDS = 48 * 60 * 60   # shards older than this are pruned
@@ -431,7 +430,10 @@ def _state_base_dir() -> Path:
     override = os.environ.get(STATE_ENV_DIR)
     if override and override.strip():
         return Path(override.strip())
-    return Path(os.path.expanduser(STATE_DEFAULT_DIR))
+    home = os.environ.get('TRELLIS_HOME', '').strip()
+    if home and not Path(home).is_absolute():
+        raise ValueError('TRELLIS_HOME must be an absolute path')
+    return (Path(home) if home else Path.home() / '.trellis') / 'spec-inject'
 
 
 def _project_id(root: Path) -> str:

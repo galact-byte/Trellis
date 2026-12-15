@@ -2,6 +2,7 @@
 // resolvers under test fall through to platform-input-derived keys
 // instead of picking up whatever the dev's terminal happens to export.
 delete process.env.TRELLIS_CONTEXT_ID;
+delete process.env.TRELLIS_HOME;
 // A parent Pi session must not supply the identity of a test fixture.
 delete process.env.PI_SESSION_ID;
 delete process.env.PI_SESSION_FILE;

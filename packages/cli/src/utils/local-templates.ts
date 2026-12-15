@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import os from "node:os";
+import { trellisHome } from "@galact-byte/trellis-core";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import {
@@ -7,7 +7,7 @@ import {
   type TemplateStrategy,
 } from "./template-fetcher.js";
 
-const marketRoot = (): string => path.join(os.homedir(), ".trellis", "market");
+const marketRoot = (): string => path.join(trellisHome(), "market");
 const remote = "https://github.com/galact-byte/trellis-templates.git";
 type Origin = "market" | "local";
 interface LocalTemplate {
@@ -15,8 +15,7 @@ interface LocalTemplate {
   name: string;
   dir: string;
 }
-const preference = (): string =>
-  path.join(os.homedir(), ".trellis", "templates.path");
+const preference = (): string => path.join(trellisHome(), "templates.path");
 
 function readCatalog(
   root: string,

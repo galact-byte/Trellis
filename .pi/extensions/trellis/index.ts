@@ -28,6 +28,7 @@ interface PiToolResult {
   details?: unknown;
 }
 interface PiExtensionContext {
+  mode?: string;
   cwd?: string;
   hasUI?: boolean;
   model?: {
@@ -43,6 +44,9 @@ interface PiExtensionContext {
   };
 }
 interface SubagentInput {
+  action?: "run" | "status" | "wait" | "cancel";
+  job?: string;
+  background?: boolean;
   agent?: string;
   prompt?: string;
   mode?: "single" | "parallel" | "chain";
@@ -1744,6 +1748,7 @@ function runPi(
       cwd: root,
       env: childEnv,
       stdio: ["pipe", "pipe", "pipe"],
+      detached: process.platform !== "win32",
       windowsHide: true,
     });
     let ended = false;
@@ -1754,12 +1759,23 @@ function runPi(
     let settled = false;
     let aborted = false;
     let killTimer: ReturnType<typeof setTimeout> | null = null;
+    const terminate = (sig: NodeJS.Signals) => {
+      if (process.platform !== "win32" && cli.pid) {
+        try { process.kill(-cli.pid, sig); return; } catch { /* Child may already have exited. */ }
+      }
+      cli.kill(sig);
+    };
     const abort = () => {
       aborted = true;
-      cli.kill();
+      if (process.platform === "win32" && cli.pid && cli.exitCode === null) {
+        spawnSync("taskkill.exe", ["/PID", String(cli.pid), "/T", "/F"], {
+          windowsHide: true, timeout: 2000, stdio: "ignore",
+        });
+      }
+      terminate("SIGTERM");
       scheduleFinish();
       killTimer = setTimeout(() => {
-        if (!settled && cli.exitCode === null) cli.kill("SIGKILL");
+        if (!settled && cli.exitCode === null) terminate("SIGKILL");
       }, ABORT_KILL_GRACE_MS);
       killTimer?.unref?.();
     };
@@ -1921,20 +1937,20 @@ async function runSubagent(
         return r;
       });
       emit(true);
-      const results = await Promise.all(
-        prompts.map((p, i) =>
-          runPi(
-            root,
-            buildPrompt(root, { ...input, prompt: p }, key),
-            runCfg,
-            details.runs[i]!,
-            emit,
-            key,
-            signal,
-            parentSessionId,
-          ),
-        ),
+      const runOne = (p: string, i: number) => runPi(
+        root, buildPrompt(root, { ...input, prompt: p }, key), runCfg,
+        details.runs[i]!, emit, key, signal, parentSessionId,
       );
+      // Separate prompts do not guarantee disjoint write sets in a shared checkout.
+      const results = [];
+      if (agentName === "trellis-research") {
+        results.push(...await Promise.all(prompts.map(runOne)));
+      } else {
+        for (const [i, prompt] of prompts.entries()) {
+          results.push(await runOne(prompt, i));
+          if (signal?.aborted) break;
+        }
+      }
       return finish(
         results.map((r) => r.output).join("\n\n---\n\n"),
         results.some((r) => r.failed),
@@ -2000,7 +2016,103 @@ async function runSubagent(
 }
 
 // ── Extension ──────────────────────────────────────────────────────────
+type SendNotice = (message: { customType: string; content: string; display: boolean }, options: { triggerTurn: boolean; deliverAs: "followUp" }) => void;
+interface BackgroundJob {
+  owner: string;
+  task: string | null;
+  agent: string;
+  controller: AbortController;
+  state: "running" | "completed" | "cancelled" | "failed";
+  waiting: boolean;
+  notified: boolean;
+  result: Promise<string>;
+  started: number;
+  progress: string[];
+}
+
+function jobText(text: string): PiToolResult {
+  return { content: [{ type: "text", text }] };
+}
+
+function backgroundJobs(send: SendNotice) {
+  const jobs = new Map<string, BackgroundJob>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function notify() {
+    if (timer) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      const ready = [...jobs].filter(([, j]) => !j.waiting && !j.notified && j.state !== "running");
+      if (!ready.length) return;
+      try {
+        send({ customType: "trellis-jobs", display: true,
+          content: `Trellis: ${ready.map(([id, j]) => `${id} (${j.agent}): ${j.state}`).join(", ")}. Collect each result with trellis_subagent action=wait and job before completing its task.`,
+        }, { triggerTurn: true, deliverAs: "followUp" });
+        for (const [, job] of ready) job.notified = true;
+      } catch (error) {
+        console.warn("Trellis: notification unavailable; results retained", error);
+      }
+    }, 50);
+  }
+  return {
+    pending(owner: string) {
+      return [...jobs].filter(([, j]) => j.owner === owner).map(([job, j]) => ({
+        job, task: j.task, agent: j.agent, state: j.state, progress: j.progress, elapsedMs: Date.now() - j.started,
+      }));
+    },
+    start(owner: string, task: string | null, agent: string,
+      run: (signal: AbortSignal, update: (r: PiToolResult) => void) => ReturnType<typeof runSubagent>) {
+      const id = randomBytes(8).toString("hex");
+      const controller = new AbortController();
+      const job: BackgroundJob = {
+        owner, task, agent, controller, state: "running", waiting: false, notified: false,
+        started: Date.now(), progress: [], result: Promise.resolve(""),
+      };
+      jobs.set(id, job);
+      job.result = run(controller.signal, (r) => {
+        job.progress = (r.details as ProgressDetails).runs.map(r => r.status);
+      }).then(r => {
+        job.state = controller.signal.aborted ? "cancelled" : r.failed ? "failed" : "completed";
+        return r.output;
+      }, error => {
+        job.state = controller.signal.aborted ? "cancelled" : "failed";
+        return String(error);
+      }).finally(() => { if (jobs.has(id) && !job.waiting) notify(); });
+      return jobText(JSON.stringify({ job: id, state: job.state, task }));
+    },
+    async collect(owner: string, id: string, cancel: boolean, signal?: AbortSignal) {
+      const job = jobs.get(id);
+      if (!job || job.owner !== owner || job.waiting) throw new Error("Unknown or already claimed Trellis job");
+      signal?.throwIfAborted();
+      job.waiting = true;
+      if (cancel && job.state === "running") job.controller.abort();
+      let stop!: () => void;
+      const interrupted = new Promise<never>((_, reject) => {
+        stop = () => reject(new Error("Wait interrupted; result retained"));
+        signal?.addEventListener("abort", stop, { once: true });
+      });
+      try {
+        const output = await Promise.race([job.result, interrupted]);
+        jobs.delete(id);
+        return jobText(`${id} ${job.state} (${job.task ?? "no task"})\n${output}`);
+      } finally {
+        signal?.removeEventListener("abort", stop);
+        job.waiting = false;
+        if (jobs.has(id) && job.state !== "running") notify();
+      }
+    },
+    async shutdown() {
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      const active = [...jobs.values()];
+      jobs.clear();
+      for (const job of active) job.controller.abort();
+      await Promise.all(active.map(job => job.result));
+    },
+  };
+}
+
 export default function trellisExtension(pi: {
+  sendMessage?: SendNotice;
   registerTool?: (tool: JsonObject) => void;
   registerShortcut?: (
     key: string,
@@ -2021,6 +2133,9 @@ export default function trellisExtension(pi: {
   const root = resolveRoot();
   const procKey = `pi_process_${hash([root, process.pid, Date.now(), randomBytes(8).toString("hex")].join(":"))}`;
   let curKey: string | null = null;
+  const jobs = backgroundJobs((message, options) => pi.sendMessage?.(message, options));
+  let slots = 0;
+  let writing = false;
 
   const getKey = (input?: unknown, ctx?: PiExtensionContext) => {
     const k = contextKey(input, ctx) ?? curKey ?? procKey;
@@ -2108,11 +2223,15 @@ export default function trellisExtension(pi: {
     promptGuidelines: [
       'Use subagent for task delegation. Your dispatch prompt MUST start with "Active task: <task path from `task.py current`>".',
       "Only dispatch for a trellis-check on a task that has design.md, for two or more independent subtasks in parallel mode, or when the user's latest message asks for a sub-agent; otherwise work in the main session and label your own check 「自检」.",
+      "TUI jobs return an id immediately. Continue independent work; never poll. Use action=wait with job to collect each result before completion, status to inspect, cancel to stop. Set background=false for foreground execution. Serialize overlapping writes; do not change files under review.",
       "Set `thinking` by difficulty: low for lookups or mechanical edits, medium for ordinary implementation, high for design-level checks.",
     ],
     parameters: {
       type: "object",
       properties: {
+        action: { type: "string", enum: ["run", "status", "wait", "cancel"] },
+        job: { type: "string", description: "Job id for wait or cancel." },
+        background: { type: "boolean", description: "Defaults to true in interactive Pi TUI only." },
         agent: {
           type: "string",
           description:
@@ -2148,8 +2267,12 @@ export default function trellisExtension(pi: {
       onUpdate?: (r: PiToolResult) => void,
       ctx?: PiExtensionContext,
     ) => {
-      activeSubagentToolCallId = id;
       const root = resolveRoot(ctx);
+      const owner = cacheKey(getKey(undefined, ctx), ctx);
+      if (input.action === "status") return jobText(JSON.stringify(jobs.pending(owner)));
+      if (input.action === "wait" || input.action === "cancel")
+        return jobs.collect(owner, input.job ?? "", input.action === "cancel", signal);
+      activeSubagentToolCallId = id;
       const agentName = normalizeAgent(input.agent);
       if (!isTrellisAgent(root, agentName)) {
         return {
@@ -2197,6 +2320,12 @@ export default function trellisExtension(pi: {
         prompts: prompts?.length ? prompts : undefined,
       };
       const key = getKey(cleanInput, ctx);
+      // Do not consume the one-shot design check until capacity is available.
+      signal?.throwIfAborted();
+      const writer = agentName !== "trellis-research";
+      const count = !writer && mode === "parallel" ? cleanInput.prompts?.length ?? 1 : 1;
+      if (writing || (writer && slots) || slots + count > MAX_PARALLEL_PROMPTS)
+        throw new Error("Wait for active Trellis jobs before conflicting or excess dispatch");
       const release = subagentRelease(
         root,
         key,
@@ -2210,16 +2339,19 @@ export default function trellisExtension(pi: {
         };
       const inheritedThinking = pi.getThinkingLevel?.();
       const inheritedModel = contextModelRef(ctx);
-      const result = await runSubagent(
-        root,
-        cleanInput,
-        key,
-        signal,
-        onUpdate,
-        inheritedThinking,
-        inheritedModel,
-        ctx,
-      );
+      const execute = async (abort?: AbortSignal, update?: (r: PiToolResult) => void) => {
+        slots += count;
+        if (writer) writing = true;
+        try {
+          return await runSubagent(root, cleanInput, key, abort, update, inheritedThinking, inheritedModel, ctx);
+        } finally {
+          slots -= count;
+          if (writer) writing = false;
+        }
+      };
+      if (ctx?.mode === "tui" && pi.sendMessage && pi.on && input.background !== false)
+        return jobs.start(owner, readTaskDir(root, key), agentName, execute);
+      const result = await execute(signal, onUpdate);
       return {
         content: [{ type: "text", text: result.output }],
         details: result.details,
@@ -2283,10 +2415,14 @@ export default function trellisExtension(pi: {
     nativeCards.clear();
     lastUserPrompt.clear();
     activeSubagentToolCallId = null;
+    return jobs.shutdown();
   });
   pi.on?.("tool_call", (event, ctx) => {
     const k = getKey(event, ctx);
     const ev = event as { toolName?: string; input?: JsonObject };
+    if (ev.toolName === "bash" && typeof ev.input?.command === "string" &&
+        /task\.py["']?\s+(finish|archive)\b/.test(ev.input.command) && jobs.pending(cacheKey(k, ctx)).length)
+      return { block: true, reason: "Collect pending Trellis jobs before finishing or archiving." };
     if (
       ev.toolName === "bash" &&
       isObj(ev.input) &&
