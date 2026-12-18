@@ -46,7 +46,7 @@ From Step 1 you know the current task and status. Check the task directory:
   ```bash
   {{PYTHON_CMD}} ./.trellis/scripts/get_context.py --mode phase --step 2.1 --platform {{CLI_FLAG}}
   ```
-- **No active task** → classify first. Handle conversation and small changes directly. For complex work, create a task and plan without asking first. Ask the user to review the plan before `task.py start`.
+- **No active task** → Handle questions and local changes (including tests/docs) directly. For larger work check `task.py list`; reuse a matching open task, otherwise create one without asking. Continue approved work in scope; get user review of new plans before `task.py start`.
 
 ---
 

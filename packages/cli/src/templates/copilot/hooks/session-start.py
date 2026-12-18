@@ -9,10 +9,9 @@ VS Code 1.110 (February 2026). The official documentation
 `SessionStart.hookSpecificOutput.additionalContext` as the field used to inject
 additional context into the agent's conversation.
 
-This script emits the spec-compliant SessionStart payload. Whether Copilot
-actually consumes `additionalContext` depends on the user's installed VS Code
-and Copilot versions, which is outside Trellis's control. UserPromptSubmit
-breadcrumbs remain available as a per-turn complement.
+Copilot CLI consumes top-level additionalContext on sessionStart and drops
+command hook output on userPromptSubmitted. Keep the nested field for older
+VS Code integrations without registering a duplicate startup command.
 """
 
 from __future__ import annotations
@@ -232,8 +231,8 @@ def _get_task_status(trellis_dir: Path, hook_input: dict) -> str:
         return (
             "Status: NO ACTIVE TASK\n"
             "Next: Classify the current turn. "
-            "Small task (conversation, single-file or local change): do it directly without a Trellis task. "
-            "Larger task: create a Trellis task without asking and plan; get a plan review before task.py start."
+            "Small task: handle questions and local changes (including tests/docs) directly. Use trellis-before-dev before edits, even without a task. "
+            "Larger task: check task.py list; reuse a matching open task, otherwise create one without asking. Get new plans reviewed before task.py start."
         )
 
     task_ref = active.task_path
@@ -555,6 +554,7 @@ Context loaded. Follow <task-status>. Load workflow/spec/task details only when 
     context = output.getvalue()
     result = {
         "suppressOutput": True,
+        "additionalContext": context,
         "hookSpecificOutput": {
             "hookEventName": "SessionStart",
             "additionalContext": context,

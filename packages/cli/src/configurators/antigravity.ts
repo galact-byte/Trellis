@@ -1,5 +1,5 @@
 import { AI_TOOLS } from "../types/ai-tools.js";
-import { collectBothTemplates } from "./shared.js";
+import { collectBothTemplates, resolveAllAsSkills } from "./shared.js";
 
 /**
  * The Antigravity file set — written at init and diffed by `trellis update`.
@@ -7,9 +7,17 @@ import { collectBothTemplates } from "./shared.js";
  * - skills/trellis-{name}/SKILL.md — auto-triggered skills from `common/skills/`
  */
 export function collectAntigravityTemplates(): Map<string, string> {
-  return collectBothTemplates(
-    AI_TOOLS.antigravity.templateContext,
+  const ctx = AI_TOOLS.antigravity.templateContext;
+  const files = collectBothTemplates(
+    ctx,
     (n) => `.agent/workflows/${n}.md`,
     ".agent/skills",
   );
+  // ACP discovers skills, while the IDE also exposes workflow files.
+  for (const { name, content } of resolveAllAsSkills(ctx)) {
+    if (files.has(`.agent/workflows/${name.slice("trellis-".length)}.md`)) {
+      files.set(`.agent/skills/${name}/SKILL.md`, content);
+    }
+  }
+  return files;
 }

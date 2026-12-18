@@ -1,5 +1,30 @@
 # 更新日志
 
+## 0.11.1（2026-12-18）
+
+修正同一处问题时，即使需要同时改源码、补测试和更新说明，也可以直接处理。需要规划的工作会先查找匹配的已有任务，避免重复建任务。无需建任务的小改动也会提示在编辑前检查适用规范，切换目录时重新核对。
+
+### 任务与验收
+
+- Antigravity CLI 现在可以发现 `trellis-start`、`trellis-continue` 和 `trellis-finish-work` 三个技能。IDE 原有的工作流入口仍然可用。
+- OMP 的每轮阶段提示优先使用任务指定的工作流，其次是个人配置、项目默认配置，最后回退到基础工作流。
+- Reasonix 新增 `trellis-self-check`，主会话可以自行验收。原来的 `trellis-check` 仍用于独立检查。独立检查代理会逐项对照任务的验收条件给出证据，区分已满足、未满足和未验证。
+
+### 客户端钩子
+
+- Cursor、Kiro CLI、Trae、Gemini CLI、Qoder、CodeBuddy 和 Factory Droid 从项目子目录执行钩子时也能找到启动脚本。
+- Copilot 的启动结果兼容 CLI 读取的顶层上下文字段，并保留旧版 VS Code 集成使用的嵌套字段。CLI 不采用命令型逐轮提示钩子的输出，切换任务后请主动核对阶段。
+- Qoder 在 `Edit`、`Write` 后，Gemini CLI 在 `read_file`、`replace`、`write_file` 后，通过钩子回传匹配的项目规范。
+- CodeBuddy 和 Factory Droid 新增按路径回传规范的 `PostToolUse` 钩子。开启 `inline` 后，`Task` 钩子会限制派发 Trellis 角色。Factory Droid 的 `ApplyPatch` 没有单一文件路径，启用 `Edit` 规范注入后，补丁完成时会提示按变更目录复核规范。
+
+以上钩子需要客户端启用相应事件并接收返回值。各平台的验证范围见 [README](https://github.com/galact-byte/Trellis/blob/v0.11.1/README.md)。
+
+### 升级已有项目
+
+升级 CLI 后，在项目根目录运行 `trellis update --dry-run` 预览变更，再运行 `trellis update` 更新项目文件。如果维护了自定义工作流，请核对本地改动后再合并。更新后重新打开客户端会话。
+
+[查看完整变更](https://github.com/galact-byte/Trellis/compare/v0.11.0...v0.11.1)
+
 ## 0.11.0（2026-12-15）
 
 Pi 交互会话派发子代理后，可以继续对话或处理其他工作。任务完成时会收到通知，也可以按任务标识查看、取消或收取结果。需要等到任务结束再继续时，指定 `background: false` 即可。非交互模式仍然前台等待。重载扩展或切换会话前，请先收取需要保留的结果。

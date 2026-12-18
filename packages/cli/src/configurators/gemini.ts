@@ -1,6 +1,6 @@
 import { AI_TOOLS } from "../types/ai-tools.js";
 import {
-  resolvePlaceholders,
+  resolveProjectHooks,
   resolveCommands,
   resolveSkillsNeutral,
   resolveBundledSkills,
@@ -24,10 +24,10 @@ import {
  *   duplicate-skill warnings — issue #224). The neutral resolver keeps content
  *   byte-identical to Codex's writes for the same skill names.
  * - agents/{name}.md — sub-agent definitions, with pull-based prelude
- * - hooks/*.py — session-start only (no inject-subagent-context.py — Gemini
+ * - hooks/*.py — startup, workflow, shell context and path-scoped specs (no inject-subagent-context.py — Gemini
  *   BeforeTool can fire but #18128 limits chain-of-thought visibility; sub-agents
  *   Read jsonl/prd themselves)
- * - settings.json — hook configuration (SessionStart + BeforeAgent)
+ * - settings.json — hook configuration (SessionStart, BeforeAgent, BeforeTool, AfterTool)
  */
 export function collectGeminiTemplates(): Map<string, string> {
   const ctx = AI_TOOLS.gemini.templateContext;
@@ -51,7 +51,7 @@ export function collectGeminiTemplates(): Map<string, string> {
   }
   files.set(
     ".gemini/settings.json",
-    resolvePlaceholders(getSettingsTemplate()),
+    resolveProjectHooks(getSettingsTemplate()),
   );
   return files;
 }

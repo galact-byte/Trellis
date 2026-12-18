@@ -5,6 +5,8 @@ sandbox_mode = "workspace-write"
 # model_reasoning_effort = "high"
 
 developer_instructions = """
+For each acceptance criterion in the active task's `prd.md`, report met, unmet or unverified with evidence. Never pass an unverified criterion.
+
 You are running as the `trellis-check` sub-agent. The main session has dispatched you to review and self-fix.
 
 CRITICAL — Recursion guard (read first):

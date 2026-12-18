@@ -812,10 +812,18 @@ describe("recall relevance and safe dedupe", () => {
 });
 
 describe("discoverDocs", () => {
-  it("keeps later notes discoverable after attachment-only directories, including beyond the depth cap", () => {
+  it("keeps later notes discoverable after attachment-only directories, including beyond the depth cap", async () => {
     const attachments = path.join(root, ".trellis/research/attachments");
     fs.mkdirSync(attachments, { recursive: true });
-    for (let i = 0; i <= 10000; i++) fs.writeFileSync(path.join(attachments, `${i}.json`), "");
+    // Keep the real over-limit directory without serializing thousands of Windows file creates.
+    const count = 10_001;
+    const batchSize = 32;
+    for (let start = 0; start < count; start += batchSize) {
+      const length = Math.min(batchSize, count - start);
+      await Promise.all(Array.from({ length }, (_, offset) =>
+        fs.promises.writeFile(path.join(attachments, `${start + offset}.json`), ""),
+      ));
+    }
     write(".trellis/workspace/dev/journal-1.md", "# Journal\nLatest decision\n");
     const check = () => {
       const found = discoverDocs(root);

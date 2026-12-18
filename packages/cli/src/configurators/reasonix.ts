@@ -31,7 +31,18 @@ export function collectReasonixTemplates(): Map<string, string> {
   const agentNames = new Set(getAllAgents().map((a) => a.name));
 
   // Workflow skills filtered to avoid collision with subagent skills.
-  const skills = resolveAllAsSkills(ctx).filter((s) => !agentNames.has(s.name));
+  const skills = resolveAllAsSkills(ctx)
+    .map(({ name, content }) => {
+      // The original check name is reserved for the isolated reviewer.
+      if (name === "trellis-check" || name === "trellis-start") {
+        return {
+          name: name === "trellis-check" ? "trellis-self-check" : name,
+          content: content.replaceAll("trellis-check", "trellis-self-check"),
+        };
+      }
+      return { name, content };
+    })
+    .filter((s) => !agentNames.has(s.name));
 
   for (const [filePath, content] of collectSkillTemplates(
     ".reasonix/skills",

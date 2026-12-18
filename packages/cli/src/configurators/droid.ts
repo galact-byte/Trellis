@@ -1,6 +1,6 @@
 import { AI_TOOLS } from "../types/ai-tools.js";
 import {
-  resolvePlaceholders,
+  resolveProjectHooks,
   collectBothTemplates,
   collectSharedHooks,
 } from "./shared.js";
@@ -29,7 +29,7 @@ export function collectDroidTemplates(): Map<string, string> {
   const settings = getSettingsTemplate();
   files.set(
     `.factory/${settings.targetPath}`,
-    resolvePlaceholders(settings.content),
+    resolveProjectHooks(settings.content),
   );
   return files;
 }

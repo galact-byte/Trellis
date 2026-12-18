@@ -1,7 +1,7 @@
 import path from "node:path";
 import { AI_TOOLS } from "../types/ai-tools.js";
 import {
-  resolvePlaceholders,
+  resolveProjectHooks,
   wrapWithCommandFrontmatter,
   collectBothTemplates,
   collectSharedHooks,
@@ -42,7 +42,7 @@ export function collectTraeTemplates(): Map<string, string> {
   const settings = getSettingsTemplate();
   files.set(
     `.trae/${settings.targetPath}`,
-    resolvePlaceholders(settings.content),
+    resolveProjectHooks(settings.content),
   );
   return files;
 }

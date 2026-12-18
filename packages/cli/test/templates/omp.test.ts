@@ -119,6 +119,42 @@ async function runSessionStart(
 }
 
 describe("omp templates", () => {
+  it("platform parity: resolves the selected workflow with fallbacks", async () => {
+    const { root, taskDir, sessionId } = makeOmpProject();
+    try {
+      const dir = path.join(root, ".trellis");
+      fs.mkdirSync(path.join(dir, "workflows"));
+      fs.writeFileSync(
+        path.join(taskDir, "task.json"),
+        JSON.stringify({ status: "in_progress", workflow: "pinned" }),
+      );
+      fs.writeFileSync(path.join(dir, ".developer"), "workflow=personal\n");
+      fs.writeFileSync(
+        path.join(dir, "config.yaml"),
+        'default_workflow: "team" # selected\n',
+      );
+      const choices = ["base", "team", "personal", "pinned"];
+      for (const name of choices) {
+        fs.writeFileSync(
+          name === "base"
+            ? path.join(dir, "workflow.md")
+            : path.join(dir, "workflows", `${name}.md`),
+          `[workflow-state:in_progress]\nselected:${name}\n[/workflow-state:in_progress]\n`,
+        );
+        const handler = captureOmpHandlers().get("before_agent_start");
+        expect(
+          JSON.stringify(
+            await handler?.(
+              {},
+              { cwd: root, sessionManager: { getSessionId: () => sessionId } },
+            ),
+          ),
+        ).toContain(`selected:${name}`);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
   it("provides the three Trellis sub-agent definitions", () => {
     const agents = getAllAgents();
     expect(agents.map((agent) => agent.name).sort()).toEqual([

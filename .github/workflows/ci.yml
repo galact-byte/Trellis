@@ -25,6 +25,28 @@ on:
       - '.github/workflows/ci.yml'
 
 jobs:
+  platform-hooks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.32.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm -C packages/cli exec vitest run test/templates/upstream-hooks.test.ts test/templates/shared-hooks.test.ts test/configurators/platforms.test.ts --maxWorkers=1
+
   build:
     runs-on: ubuntu-24.04
     steps:

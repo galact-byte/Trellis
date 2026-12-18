@@ -24,6 +24,18 @@
         ]
       }
     ],
+    "AfterTool": [
+      {
+        "matcher": "^(read_file|replace|write_file)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{PYTHON_CMD}} .gemini/hooks/inject-spec-context.py",
+            "timeout": 5000
+          }
+        ]
+      }
+    ],
     "BeforeTool": [
       {
         "matcher": "run_shell_command|ShellTool",

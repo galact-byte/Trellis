@@ -28,9 +28,9 @@ Use this skill during Phase 1 planning to turn the user's request into clear req
 
 ## Preconditions
 
-Use this skill once triage has classified the request as needing a Trellis task (anything beyond a small direct change). Do not ask the user for permission to create the task.
+Handle questions and local changes (including tests/docs) directly, outside this skill. Continue approved work within scope without restarting planning.
 
-If no task exists yet, create one:
+For larger work use the matching active task. If none is active, check `task.py list`; reuse a matching open task, otherwise create one without asking:
 
 ```bash
 TASK_DIR=$({{PYTHON_CMD}} ./.trellis/scripts/task.py create "<short task title>" --description "<one-line summary>" --slug <slug>)

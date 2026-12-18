@@ -103,7 +103,32 @@ paths:
 仅对网络超时重试，最多两次。凭证错误直接返回，不自动重试。
 ```
 
-Claude Code、Codex、OpenCode 和 Pi 编辑匹配文件时会自动载入这份规范。规则变化时直接更新原文；整份替换时，在旧文件头写入 `status: superseded` 和 `superseded_by: <新文件>`，避免继续注入旧规则。
+首次编辑前或换到新目录时，如果规范尚未载入，请用 `trellis-before-dev` 检查适用规则。编辑后的提示不能替代首次编辑前的检查。
+
+- Claude Code、Codex、OpenCode 和 Pi 支持按路径自动载入规范。
+- Gemini CLI 的 `AfterTool` 处理 `read_file`、`replace` 和 `write_file`。Qoder 的 `Edit`、`Write` 以及 CodeBuddy 和 Factory Droid 支持的读写工具通过 `PostToolUse` 回传规范。客户端必须启用钩子并接收附加上下文。
+- Factory Droid 的 `ApplyPatch` 不提供单一文件路径。启用 `Edit` 规范注入时，补丁执行后会提示逐目录复核，不会自动匹配补丁中的文件。
+
+<details>
+<summary>客户端差异与验证范围</summary>
+
+Kiro CLI 2.x 和 V3 共用 `agentSpawn` 启动入口。V3 兼容旧名称，不需要再注册 `SessionStart`。Kiro IDE 使用独立钩子。
+
+Copilot CLI 从 `SessionStart` 结果的顶层 `additionalContext` 读取上下文，旧版 VS Code 集成可读取嵌套字段。CLI 不采用命令型 `userPromptSubmitted` 的输出；恢复会话或切换任务后，请运行 `python .trellis/scripts/get_context.py --mode phase` 核对当前阶段。
+
+以下按已验证的最高层级分组。每一级只代表列出的验证范围，不代表客户端的所有功能均已测试。
+
+| 层级 | 平台 | 验证范围 |
+|---|---|---|
+| L3 | Pi、Antigravity | Pi 客户端的任务分流样例；Antigravity CLI 的技能发现 |
+| L2 | Claude Code、Codex、Cursor、Kiro、Gemini CLI、Qoder、CodeBuddy、Copilot、Factory Droid、Trae、Oh My Pi | 执行生成的钩子或扩展逻辑，使用模拟输入；未确认客户端实际接收上下文 |
+| L1 | OpenCode、Kilo、Devin、DeepSeek Harness、Reasonix、ZCode、Grok、Kimi、Snow CLI | 生成配置、更新预检及阶段查询 |
+
+尚未在客户端完成从规划到归档的全流程验证（L4）。
+
+</details>
+
+规则变化时直接更新原文；整份替换时，在旧文件头写入 `status: superseded` 和 `superseded_by: <新文件>`，避免继续注入旧规则。
 
 ## 更改全局数据目录
 
@@ -186,7 +211,7 @@ trellis workspace restore --root ../records --name demo --project ./demo
 
 自动化调用 `trellis_subagent` 时，使用 `background: false` 可直接等待最终结果。非交互模式默认前台运行。后台调用返回 `job` 标识；`action: status` 列出任务，`action: wait` 或 `action: cancel` 配合 `job` 收取结果或取消任务。
 
-Pi 和 Oh My Pi 由子代理工具判断是否满足条件。Claude Code 由 PreToolUse 钩子判断，单次钩子无法识别同批并行调用，因此不能仅凭并行条件放行。其他平台由工作流说明约束。
+Pi 和 Oh My Pi 由子代理工具判断是否满足条件。Claude Code 由 PreToolUse 钩子判断，单次钩子无法识别同批并行调用，因此不能仅凭并行条件放行。CodeBuddy 和 Factory Droid 的 `Task` 钩子仅在 `inline` 模式下阻止 Trellis 角色派发，不限制其他角色。其余情况由工作流说明约束。
 
 要始终在主会话工作，在 `.trellis/config.yaml` 中设置：
 

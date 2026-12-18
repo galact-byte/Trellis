@@ -708,6 +708,21 @@ def main() -> int:
     is_pre_tool_use = event_name == "PreToolUse"
     is_patch_tool = event_name == "PreToolUse" and tool_name == "apply_patch"
     logical_tool = "Edit" if is_patch_tool else tool_name
+    host = Path(__file__).parent.parent.name
+    if host == ".gemini":
+        if event_name != "AfterTool" or input_data.get("mcp_context"):
+            return 0
+        logical_tool = {"read_file": "Read", "replace": "Edit", "write_file": "Write"}.get(tool_name, "")
+    if host == ".factory" and tool_name == "Create":
+        logical_tool = "Write"
+    if host == ".factory" and tool_name == "ApplyPatch" and event_name == "PostToolUse":
+        # Droid exposes no single file_path for a patch. Never infer paths from patch text.
+        if "Edit" in tools:
+            print(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "PostToolUse",
+                "additionalContext": "Use trellis-before-dev to check the applicable specs for each directory changed by ApplyPatch before continuing.",
+            }}))
+        return 0
     # An empty `tools` list is the documented "disable every trigger" switch.
     if not tools or logical_tool not in tools:
         return 0
@@ -841,7 +856,7 @@ def main() -> int:
         return 0
 
     hook_specific_output = {
-        "hookEventName": "PreToolUse" if is_pre_tool_use else "PostToolUse",
+        "hookEventName": "AfterTool" if host == ".gemini" else ("PreToolUse" if is_pre_tool_use else "PostToolUse"),
         "additionalContext": payload,
     }
     if (
