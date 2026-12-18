@@ -240,7 +240,7 @@ it.skipIf(!available)(
         python,
         [
           "-c",
-          `import runpy,sys,pathlib; h=runpy.run_path(sys.argv[1]);assert pathlib.Path(h['find_repo_root']('nested'))==pathlib.Path.cwd();print(h['build_research_prompt']('query','ctx'))`,
+          `import runpy,sys,pathlib; h=runpy.run_path(sys.argv[1]);root=pathlib.Path(h['find_repo_root']('nested'));assert root.samefile(pathlib.Path.cwd()), (root,pathlib.Path.cwd());print(h['build_research_prompt']('query','ctx'))`,
           join(hooks, "inject-subagent-context.py"),
         ],
         { cwd, encoding: "utf8" },
