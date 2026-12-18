@@ -1193,8 +1193,11 @@ def _claim_design_check(repo_root: str, task_dir: str) -> bool:
 def subagent_block_reason(
     input_data: dict, subagent_type: str, repo_root: str, task_dir: str | None
 ) -> str | None:
-    """Deny reason for an unreleased Claude Code dispatch, else None."""
-    if _detect_platform(input_data) != "claude" or input_data.get("agent_id"):
+    """Enforce inline mode on supported Task hooks; only Claude uses transcript rules."""
+    platform = _detect_platform(input_data)
+    if platform not in ("claude", "codebuddy", "droid"):
+        return None
+    if platform == "claude" and input_data.get("agent_id"):
         return None
     try:
         from common.config import get_dispatch_mode  # type: ignore[import-not-found]
@@ -1203,6 +1206,8 @@ def subagent_block_reason(
 
     if get_dispatch_mode(Path(repo_root)) == "inline":
         return "dispatch_mode: inline — work in the main session."
+    if platform != "claude":
+        return None
     transcript = input_data.get("transcript_path")
     prompt = last_user_prompt(transcript) if isinstance(transcript, str) else ""
     if SUBAGENT_REFUSAL_RE.search(prompt):

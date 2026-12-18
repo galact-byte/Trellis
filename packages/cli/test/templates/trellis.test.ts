@@ -136,7 +136,8 @@ describe("trellis template constants", () => {
     const native = await resolveWorkflowTemplate("native", { source: "invalid-source" });
     const bundled = fs.readFileSync(new URL("../../src/templates/trellis/workflow.md", import.meta.url), "utf8");
     expect(native.content).toBe(bundled);
-    expect(native.content).toContain("do not ask whether to create a Trellis task");
+    expect(native.content).toContain("handle a bounded local change directly without a task");
+    expect(native.content).toContain("reuse a matching open task; otherwise create one without asking");
     expect(native.content).toContain("Ask the user to review the plan before");
   });
 

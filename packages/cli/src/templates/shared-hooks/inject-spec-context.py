@@ -708,6 +708,8 @@ def main() -> int:
     is_pre_tool_use = event_name == "PreToolUse"
     is_patch_tool = event_name == "PreToolUse" and tool_name == "apply_patch"
     logical_tool = "Edit" if is_patch_tool else tool_name
+    if tool_name == "Create" and Path(__file__).parent.parent.name == ".factory":
+        logical_tool = "Write"
     # An empty `tools` list is the documented "disable every trigger" switch.
     if not tools or logical_tool not in tools:
         return 0

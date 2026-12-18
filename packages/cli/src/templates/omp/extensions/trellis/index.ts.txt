@@ -793,6 +793,25 @@ function shouldSkipWorkflowState(
 const SESSION_OVERVIEW_TEXT =
    "Trellis workflow system active. Use skills and agents as directed by the workflow state.";
 
+function selectedWorkflow(root: string, taskDir: string | null): string {
+   const dir = join(root, ".trellis");
+   const read = (path: string): string => {
+      try { return readFileSync(path, "utf-8"); } catch { return ""; }
+   };
+   let pinned: unknown;
+   if (taskDir) {
+      try { pinned = JSON.parse(read(join(taskDir, "task.json"))).workflow; } catch { }
+   }
+   const personal = read(join(dir, ".developer")).match(/^workflow=(.*)$/m)?.[1].trim();
+   const team = read(join(dir, "config.yaml")).match(/^default_workflow:\s*(['"]?)([A-Za-z0-9_-]+)\1\s*(?:#.*)?$/m)?.[2];
+   for (const id of [pinned, personal, team]) {
+      if (typeof id !== "string" || !/^[A-Za-z0-9_-]+$/.test(id)) continue;
+      const variant = join(dir, "workflows", `${id}.md`);
+      if (existsSync(variant)) return variant;
+   }
+   return join(dir, "workflow.md");
+}
+
 class TurnContextCache {
    private key: string | null = null;
    private timestamp = 0;
@@ -818,9 +837,9 @@ class TurnContextCache {
          return { workflowMsg: this.workflowMsg };
       }
 
-      const { status } = resolveActiveTaskStatus(projectRoot, contextKey);
+      const { status, taskDir } = resolveActiveTaskStatus(projectRoot, contextKey);
 
-      const workflowPath = join(projectRoot, ".trellis", "workflow.md");
+      const workflowPath = selectedWorkflow(projectRoot, taskDir);
       let workflowMd = "";
       try { workflowMd = readFileSync(workflowPath, "utf-8"); } catch { }
 

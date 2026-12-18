@@ -235,6 +235,155 @@ describe("getConfiguredPlatforms", () => {
 // configurePlatform — copies templates to target directory
 // =============================================================================
 
+describe("platform parity", () => {
+  // Independent contract: an added platform must declare its integration, even for pull-only hosts.
+  const capabilities = {
+    "claude-code": ["hook", true, "gate"],
+    cursor: ["hook", false, "manual"],
+    opencode: ["plugin", true, "manual"],
+    codex: ["hook", true, "manual"],
+    kilo: ["pull", false, "manual"],
+    kiro: ["hook", false, "manual"],
+    gemini: ["hook", false, "manual"],
+    antigravity: ["pull", false, "manual"],
+    devin: ["pull", false, "manual"],
+    qoder: ["hook", true, "manual"],
+    codebuddy: ["hook", true, "gate"],
+    copilot: ["hook", false, "manual"],
+    droid: ["hook", true, "gate"],
+    dsh: ["pull", false, "manual"],
+    pi: ["extension", true, "tool"],
+    reasonix: ["pull", false, "manual"],
+    zcode: ["hook", false, "manual"],
+    trae: ["hook", false, "manual"],
+    omp: ["extension", false, "tool"],
+    grok: ["pull", false, "manual"],
+    kimi: ["pull", false, "manual"],
+    snow: ["pull", false, "manual"],
+  } satisfies Record<
+    (typeof PLATFORM_IDS)[number],
+    [
+      "hook" | "plugin" | "extension" | "pull",
+      boolean,
+      "gate" | "tool" | "manual",
+    ]
+  >;
+
+  it.each(PLATFORM_IDS)(
+    "%s ships its declared entry and path integration",
+    (id) => {
+      const [entry, spec, dispatch] = capabilities[id];
+      const files = [...collectPlatformTemplates(id)];
+      const config = files
+        .filter(([p]) => p.endsWith(".json"))
+        .map(([, body]) => body)
+        .join("\n");
+      const adapters = files
+        .filter(([p]) => /\.(js|ts)$/.test(p))
+        .map(([, body]) => body)
+        .join("\n");
+      expect(
+        /"(?:SessionStart|sessionStart|agentSpawn)"\s*:/.test(config),
+      ).toBe(entry === "hook");
+      expect(
+        files.some(([p]) => p.endsWith("/plugins/inject-workflow-state.js")),
+      ).toBe(entry === "plugin");
+      expect(
+        files.some(([p]) => p.endsWith("/extensions/trellis/index.ts")),
+      ).toBe(entry === "extension");
+      expect(files.some(([p]) => p.endsWith("/inject-spec-context.py"))).toBe(
+        spec,
+      );
+      expect((config + adapters).includes("inject-spec-context.py")).toBe(spec);
+      if (dispatch === "gate") {
+        expect(config).toContain("PreToolUse");
+        expect(config).toContain("inject-subagent-context.py");
+      }
+      if (dispatch === "tool") expect(adapters).toContain("trellis_subagent");
+    },
+  );
+  it.each(PLATFORM_IDS)("%s retains manual path and dispatch checks", (id) => {
+    const files = [...collectPlatformTemplates(id)];
+    const before = files.find(([p]) =>
+      p.endsWith("/trellis-before-dev/SKILL.md"),
+    )?.[1];
+    expect(before).toContain("superseded_by");
+    expect(before).toContain("dispatch_mode");
+    expect(before).toContain("new target path");
+  });
+
+  it("anchors both Copilot events to the workspace", () => {
+    const files = collectPlatformTemplates("copilot");
+    for (const key of [
+      ".github/hooks/trellis.json",
+      ".github/copilot/hooks.json",
+    ]) {
+      const { hooks } = JSON.parse(files.get(key) ?? "{}");
+      expect(hooks.SessionStart[0].cwd).toBe(".");
+      expect(hooks.userPromptSubmitted[0].cwd).toBe(".");
+    }
+  });
+
+  it.each(["gemini", "droid", "qoder", "codebuddy"] as const)(
+    "%s resolves hooks from nested directories",
+    (id) => {
+      const settings = [...collectPlatformTemplates(id)].find(([p]) =>
+        p.endsWith("/settings.json"),
+      )?.[1];
+      const commands = [
+        ...(settings ?? "").matchAll(/"command":\s*"(.*?\.py)"/g),
+      ];
+      expect(commands.length).toBeGreaterThan(0);
+      for (const [, command] of commands) expect(command).toMatch(/^node -e /);
+    },
+  );
+  it.each(PLATFORM_IDS)("%s exposes inline and evidence-based checks", (id) => {
+    const files = [...collectPlatformTemplates(id)];
+    const skill = id === "reasonix" ? "trellis-self-check" : "trellis-check";
+    const main = files.find(([p]) => p.endsWith(`/${skill}/SKILL.md`))?.[1];
+    expect(main).toContain("acceptance criterion");
+    expect(main).not.toContain("runAs: subagent");
+    for (const [p, text] of files) {
+      if (
+        /\/(agents|droids)\/trellis-check\.|trellis-agent-check\/SKILL.md/.test(
+          p,
+        ) ||
+        (id === "reasonix" && p.endsWith("/trellis-check/SKILL.md"))
+      ) {
+        expect(text, p).toMatch(/acceptance criterion.*evidence/i);
+      }
+    }
+  });
+  it("exposes Antigravity workflows as ACP skills too", () => {
+    const files = collectPlatformTemplates("antigravity");
+    for (const name of ["start", "continue", "finish-work"]) {
+      expect(files.has(`.agent/workflows/${name}.md`)).toBe(true);
+      expect(files.get(`.agent/skills/trellis-${name}/SKILL.md`)).toContain(
+        `name: trellis-${name}`,
+      );
+    }
+  });
+});
+
+describe("rendered task triage", () => {
+  it.each(PLATFORM_IDS)("%s checks for open work before creation", (id) => {
+    const files = collectPlatformTemplates(id);
+    const guidance = [...files].filter(([name]) =>
+      /\/(?:trellis-(?:brainstorm|start)\/SKILL\.md|(?:trellis-)?start\.md|session-start\.py|session-utils\.js)$/.test(
+        name,
+      ),
+    );
+    expect(guidance.some(([name]) => name.includes("brainstorm"))).toBe(true);
+    for (const [name, text] of guidance) {
+      expect(text, name).toMatch(
+        /task\.py list[^\n]*reuse a matching open task/i,
+      );
+      expect(text, name).toMatch(/otherwise create[^\n]*without asking/i);
+      expect(text, name).toMatch(/local[^\n]*directly/i);
+    }
+  });
+});
+
 describe("configurePlatform", () => {
   let tmpDir: string;
 
@@ -438,8 +587,8 @@ describe("configurePlatform", () => {
     const content = fs.readFileSync(hooksPath, "utf-8");
     const command =
       JSON.parse(content).hooks.UserPromptSubmit[0].hooks[0].command;
-    expect(command).toContain('node -e ');
-    expect(command).toContain('python.cjs');
+    expect(command).toContain("node -e ");
+    expect(command).toContain("python.cjs");
     expect(command.endsWith(" .codex/hooks/inject-workflow-state.py")).toBe(
       true,
     );
@@ -477,7 +626,13 @@ describe("configurePlatform", () => {
   it("configurePlatform('kiro') writes main agent, IDE hook, and shared hooks", async () => {
     await configurePlatform("kiro", tmpDir);
 
-    const expectedPythonCmd = 'node .trellis/scripts/python.cjs';
+    const expectedPythonCmd = "node .trellis/scripts/python.cjs";
+    const agentHook = (script: string) =>
+      JSON.parse(
+        resolveProjectHooks(
+          JSON.stringify(`{{PYTHON_CMD}} .kiro/hooks/${script}.py`),
+        ),
+      ) as string;
 
     // Shared hooks now include per-turn + session-start, not just subagent.
     const hooksDir = path.join(tmpDir, ".kiro", "hooks");
@@ -500,10 +655,10 @@ describe("configurePlatform", () => {
       hooks?: Record<string, { command: string }[]>;
     };
     expect(trellis.hooks?.userPromptSubmit?.[0].command).toBe(
-      `${expectedPythonCmd} .kiro/hooks/inject-workflow-state.py`,
+      agentHook("inject-workflow-state"),
     );
     expect(trellis.hooks?.agentSpawn?.[0].command).toBe(
-      `${expectedPythonCmd} .kiro/hooks/session-start.py`,
+      agentHook("session-start"),
     );
     expect(trellis.resources).toContain("file://.trellis/workflow.md");
 
@@ -520,7 +675,7 @@ describe("configurePlatform", () => {
         ),
       ) as { hooks?: Record<string, { command: string }[]> };
       expect(sub.hooks?.agentSpawn?.[0].command).toBe(
-        `${expectedPythonCmd} .kiro/hooks/inject-subagent-context.py`,
+        agentHook("inject-subagent-context"),
       );
     }
 

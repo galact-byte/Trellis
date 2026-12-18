@@ -1,6 +1,6 @@
 import { AI_TOOLS } from "../types/ai-tools.js";
 import {
-  resolvePlaceholders,
+  resolveProjectHooks,
   collectBothTemplates,
   collectSharedHooks,
 } from "./shared.js";
@@ -32,7 +32,7 @@ export function collectCodebuddyTemplates(): Map<string, string> {
   const settings = getSettingsTemplate();
   files.set(
     `.codebuddy/${settings.targetPath}`,
-    resolvePlaceholders(settings.content),
+    resolveProjectHooks(settings.content),
   );
   return files;
 }

@@ -76,13 +76,21 @@ describe("shared-hooks capability table", () => {
     );
   });
 
-  it("inject-spec-context.py is distributed to Claude Code, Codex, OpenCode, and Pi", () => {
+  it("inject-spec-context.py is distributed to supported path injection hosts", () => {
     const providers = Object.entries(SHARED_HOOKS_BY_PLATFORM)
       .filter(([, hooks]) => hooks.includes("inject-spec-context.py"))
       .map(([platform]) => platform)
       .sort();
 
-    expect(providers).toEqual(["claude", "codex", "opencode", "pi"]);
+    expect(providers).toEqual([
+      "claude",
+      "codebuddy",
+      "codex",
+      "droid",
+      "opencode",
+      "pi",
+      "qoder",
+    ]);
   });
 
   it("codex + copilot do not take the shared session-start.py (they bundle their own)", () => {
@@ -99,10 +107,7 @@ describe("shared-hooks capability table", () => {
   // instead of silently shipping a script nothing calls. Never hard-code the
   // platform list here; that is the failure mode this test exists to prevent.
   describe("shared hooks are registered in each platform's own hook config", () => {
-    function registrationsOf(
-      platform: string,
-      hook: SharedHookName,
-    ): string[] {
+    function registrationsOf(platform: string, hook: SharedHookName): string[] {
       const tool = resolveCliFlag(platform);
       if (!tool) {
         throw new Error(

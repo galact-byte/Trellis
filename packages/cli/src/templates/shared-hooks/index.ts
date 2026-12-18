@@ -84,7 +84,7 @@ export type SharedHookPlatform =
  *   (per-turn breadcrumb), and `inject-subagent-context.py` (sub-agent
  *   spawn). The scripts emit a plain-text Kiro branch — Kiro adds a hook's
  *   stdout directly to the conversation context (no JSON envelope).
- * - `inject-spec-context.py` — path-scoped spec injection. Claude Code uses
+ * - `inject-spec-context.py` — path-scoped spec injection. Claude Code, CodeBuddy and Droid use
  *   PostToolUse Read/Edit/Write/MultiEdit; Codex and OpenCode use PreToolUse.
  *   Codex passes the native apply_patch payload directly. OpenCode's plugin
  *   adapts write/edit/apply_patch calls and blocks a FULL emission once so the
@@ -129,18 +129,21 @@ export const SHARED_HOOKS_BY_PLATFORM: Record<
     "inject-workflow-state.py",
   ],
   qoder: [
+    "inject-spec-context.py",
     "session-start.py",
     "inject-shell-session-context.py",
     "inject-workflow-state.py",
   ],
   copilot: ["inject-workflow-state.py"],
   codebuddy: [
+    "inject-spec-context.py",
     "session-start.py",
     "inject-shell-session-context.py",
     "inject-workflow-state.py",
     "inject-subagent-context.py",
   ],
   droid: [
+    "inject-spec-context.py",
     "session-start.py",
     "inject-shell-session-context.py",
     "inject-workflow-state.py",

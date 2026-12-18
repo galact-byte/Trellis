@@ -1,6 +1,6 @@
 import { AI_TOOLS } from "../types/ai-tools.js";
 import {
-  resolvePlaceholders,
+  resolveProjectHooks,
   resolveCommands,
   resolveSkillsNeutral,
   resolveBundledSkills,
@@ -51,7 +51,7 @@ export function collectGeminiTemplates(): Map<string, string> {
   }
   files.set(
     ".gemini/settings.json",
-    resolvePlaceholders(getSettingsTemplate()),
+    resolveProjectHooks(getSettingsTemplate()),
   );
   return files;
 }

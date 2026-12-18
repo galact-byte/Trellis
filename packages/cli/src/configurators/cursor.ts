@@ -1,6 +1,6 @@
 import { AI_TOOLS } from "../types/ai-tools.js";
 import {
-  resolvePlaceholders,
+  resolveProjectHooks,
   collectBothTemplates,
   collectSharedHooks,
 } from "./shared.js";
@@ -26,6 +26,6 @@ export function collectCursorTemplates(): Map<string, string> {
   for (const [k, v] of collectSharedHooks(".cursor/hooks", "cursor")) {
     files.set(k, v);
   }
-  files.set(".cursor/hooks.json", resolvePlaceholders(getHooksConfig()));
+  files.set(".cursor/hooks.json", resolveProjectHooks(getHooksConfig()));
   return files;
 }

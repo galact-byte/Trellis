@@ -113,7 +113,7 @@ export function resolveProjectHooks(content: string): string {
     "const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])";
   return resolvePlaceholders(
     content.replace(
-      /\{\{PYTHON_CMD\}\} (?:-X utf8 )?(\.(?:codex|claude)\/hooks\/(?:inject-[\w-]+|session-start)\.py)"/g,
+      /\{\{PYTHON_CMD\}\} (?:-X utf8 )?(\.(?:codex|claude|gemini|factory|qoder|codebuddy|kiro|trae|cursor)\/hooks\/(?:inject-[\w-]+|session-start)\.py)"/g,
       `node -e \\"${runner}\\" $1"`,
     ),
   );

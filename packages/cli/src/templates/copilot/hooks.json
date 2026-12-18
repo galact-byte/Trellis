@@ -4,6 +4,7 @@
       {
         "type": "command",
         "command": "{{PYTHON_CMD}} .github/copilot/hooks/session-start.py",
+        "cwd": ".",
         "timeout": 30
       }
     ],
@@ -12,6 +13,7 @@
         "type": "command",
         "bash": "{{PYTHON_CMD}} .github/copilot/hooks/inject-workflow-state.py",
         "powershell": "{{PYTHON_CMD}} .github/copilot/hooks/inject-workflow-state.py",
+        "cwd": ".",
         "timeoutSec": 15
       }
     ]

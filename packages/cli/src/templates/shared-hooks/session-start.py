@@ -432,8 +432,8 @@ def _get_task_status(trellis_dir: Path, input_data: dict) -> str:
         return (
             "Status: NO ACTIVE TASK\n"
             "Next-Action: Classify the current turn. "
-            "Small task (conversation, single-file or local change): do it directly without a Trellis task. "
-            "Larger task: create a Trellis task without asking and plan; get a plan review before task.py start."
+            "Small task: handle questions and local changes (including tests/docs) directly. Use trellis-before-dev before edits, even without a task. "
+            "Larger task: check task.py list; reuse a matching open task, otherwise create one without asking. Get new plans reviewed before task.py start."
         )
 
     task_ref = active.task_path

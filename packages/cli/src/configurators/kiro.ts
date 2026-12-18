@@ -1,6 +1,7 @@
 import { AI_TOOLS } from "../types/ai-tools.js";
 import {
   resolvePlaceholders,
+  resolveProjectHooks,
   resolveAllAsSkills,
   resolveBundledSkills,
   collectSkillTemplates,
@@ -30,7 +31,7 @@ export function collectKiroTemplates(): Map<string, string> {
   for (const agent of getAllAgents()) {
     files.set(
       `.kiro/agents/${agent.name}.json`,
-      resolvePlaceholders(agent.content),
+      resolveProjectHooks(agent.content),
     );
   }
   for (const [k, v] of collectSharedHooks(".kiro/hooks", "kiro")) {

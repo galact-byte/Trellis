@@ -7979,6 +7979,20 @@ print(len(entries))
     );
   });
 
+  it("[fork-triage] routes by scope and checks for existing work before creation", () => {
+    const workflow = templateWorkflowMd();
+    const triage = workflow.split("### Request Triage")[1] ?? "";
+    const section = triage.split("[/workflow-state:no_task]")[0] ?? "";
+    const [rules, reminder] = section.split("[workflow-state:no_task]");
+    for (const text of [rules, reminder]) {
+      expect(text).toMatch(/file count alone/i);
+      expect(text).toMatch(/reuse a matching open task[^\n]*otherwise create/i);
+      expect(text).toMatch(
+        /cross-module[^\n]*architecture[^\n]*data[^\n]*compatibility/i,
+      );
+    }
+  });
+
   it("[fork-triage] no-task guidance does small tasks directly and creates larger tasks without a consent question", () => {
     const templatesRoot = path.resolve(__dirname, "../src/templates");
     const readTemplate = (rel: string) =>

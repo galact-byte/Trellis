@@ -103,7 +103,9 @@ paths:
 仅对网络超时重试，最多两次。凭证错误直接返回，不自动重试。
 ```
 
-Claude Code、Codex、OpenCode 和 Pi 编辑匹配文件时会自动载入这份规范。规则变化时直接更新原文；整份替换时，在旧文件头写入 `status: superseded` 和 `superseded_by: <新文件>`，避免继续注入旧规则。
+Claude Code、Codex、OpenCode 和 Pi 支持按路径自动载入规范。Qoder 的 `Edit`、`Write` 以及 CodeBuddy 和 Factory Droid 支持的读写工具执行后，项目钩子会回传匹配规范；这要求客户端启用钩子并接收 `PostToolUse` 上下文。首次编辑前或换到新目录时，如果规范尚未载入，请用 `trellis-before-dev` 检查适用规则。
+
+规则变化时直接更新原文；整份替换时，在旧文件头写入 `status: superseded` 和 `superseded_by: <新文件>`，避免继续注入旧规则。
 
 ## 更改全局数据目录
 
@@ -186,7 +188,7 @@ trellis workspace restore --root ../records --name demo --project ./demo
 
 自动化调用 `trellis_subagent` 时，使用 `background: false` 可直接等待最终结果。非交互模式默认前台运行。后台调用返回 `job` 标识；`action: status` 列出任务，`action: wait` 或 `action: cancel` 配合 `job` 收取结果或取消任务。
 
-Pi 和 Oh My Pi 由子代理工具判断是否满足条件。Claude Code 由 PreToolUse 钩子判断，单次钩子无法识别同批并行调用，因此不能仅凭并行条件放行。其他平台由工作流说明约束。
+Pi 和 Oh My Pi 由子代理工具判断是否满足条件。Claude Code 由 PreToolUse 钩子判断，单次钩子无法识别同批并行调用，因此不能仅凭并行条件放行。CodeBuddy 和 Factory Droid 的 `Task` 钩子仅在 `inline` 模式下阻止 Trellis 角色派发，不限制其他角色。其余情况由工作流说明约束。
 
 要始终在主会话工作，在 `.trellis/config.yaml` 中设置：
 
