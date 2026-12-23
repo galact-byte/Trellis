@@ -1,0 +1,26 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "trellis-dispatch-intent",
+      "trigger": "UserPromptSubmit",
+      "action": {
+        "type": "command",
+        "command": "{{PYTHON_CMD}} .kiro/hooks/inject-subagent-context.py kiro submit"
+      },
+      "timeout": 15,
+      "enabled": true
+    },
+    {
+      "name": "trellis-dispatch-check",
+      "trigger": "PreToolUse",
+      "matcher": "^invoke_sub_agent$",
+      "action": {
+        "type": "command",
+        "command": "{{PYTHON_CMD}} .kiro/hooks/inject-subagent-context.py kiro check"
+      },
+      "timeout": 15,
+      "enabled": true
+    }
+  ]
+}

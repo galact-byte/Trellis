@@ -18,6 +18,11 @@
         "hooks": [
           {
             "type": "command",
+            "command": "{{PYTHON_CMD}} .gemini/hooks/inject-subagent-context.py",
+            "timeout": 15000
+          },
+          {
+            "type": "command",
             "command": "{{PYTHON_CMD}} .gemini/hooks/inject-workflow-state.py",
             "timeout": 15000
           }
@@ -37,6 +42,16 @@
       }
     ],
     "BeforeTool": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{PYTHON_CMD}} .gemini/hooks/inject-subagent-context.py",
+            "timeout": 15000
+          }
+        ]
+      },
       {
         "matcher": "run_shell_command|ShellTool",
         "hooks": [

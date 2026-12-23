@@ -1,6 +1,19 @@
 {
   "version": 1,
   "hooks": {
+    "beforeSubmitPrompt": [
+      {
+        "command": "{{PYTHON_CMD}} .cursor/hooks/inject-subagent-context.py",
+        "timeout": 5
+      }
+    ],
+    "subagentStart": [
+      {
+        "command": "{{PYTHON_CMD}} .cursor/hooks/inject-subagent-context.py",
+        "failClosed": true,
+        "timeout": 5
+      }
+    ],
     "preToolUse": [
       {
         "command": "{{PYTHON_CMD}} .cursor/hooks/inject-subagent-context.py",

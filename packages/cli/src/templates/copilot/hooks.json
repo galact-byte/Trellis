@@ -9,7 +9,24 @@
         "timeout": 30
       }
     ],
+    "preToolUse": [
+      {
+        "matcher": "task|Agent|Task",
+        "type": "command",
+        "bash": "{{PYTHON_CMD}} .github/copilot/hooks/inject-subagent-context.py copilot check",
+        "powershell": "{{PYTHON_CMD}} .github/copilot/hooks/inject-subagent-context.py copilot check",
+        "cwd": ".",
+        "timeoutSec": 15
+      }
+    ],
     "userPromptSubmitted": [
+      {
+        "type": "command",
+        "bash": "{{PYTHON_CMD}} .github/copilot/hooks/inject-subagent-context.py copilot submit",
+        "powershell": "{{PYTHON_CMD}} .github/copilot/hooks/inject-subagent-context.py copilot submit",
+        "cwd": ".",
+        "timeoutSec": 15
+      },
       {
         "type": "command",
         "bash": "{{PYTHON_CMD}} .github/copilot/hooks/inject-workflow-state.py",

@@ -110,7 +110,12 @@ interface PiExtensionInternals {
   subagentRelease: (
     root: string,
     key: string | null,
-    input: { agent?: string; mode?: string; prompts?: string[] },
+    input: {
+      agent?: string;
+      mode?: string;
+      prompt?: string;
+      prompts?: string[];
+    },
     lastPrompt?: string,
   ) => { released: boolean; reason: string | null };
   userRequestsSubagent: (text?: string) => boolean;
@@ -1528,7 +1533,14 @@ fallbackModels:
           ).released,
         ).toBe(false);
         expect(
-          subagentRelease(withDesign, "pi_gate", { agent: "check" }),
+          subagentRelease(withDesign, "pi_gate", { agent: "check" }).released,
+        ).toBe(false);
+        expect(
+          subagentRelease(withDesign, "pi_gate", {
+            agent: "check",
+            prompt:
+              "Active task: .trellis/tasks/12-11-gate\nFinal trellis-check",
+          }),
         ).toEqual({ released: true, reason: "design-check" });
         expect(
           subagentRelease(withoutDesign, "pi_gate", { agent: "trellis-check" })
@@ -1556,7 +1568,11 @@ fallbackModels:
           loadExtensionInternals(root).subagentRelease(
             root,
             "pi_gate",
-            { agent: "check" },
+            {
+              agent: "check",
+              prompt:
+                "Active task: .trellis/tasks/12-11-gate\nFinal trellis-check",
+            },
             prompt,
           ).released;
         writeFileSync(file, JSON.stringify({ status: "planning" }));
@@ -1571,6 +1587,20 @@ fallbackModels:
           "dispatch_mode: inline\n",
         );
         expect.soft(check("请独立审查这次改动")).toBe(false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("caps automatic parallel dispatch at three", () => {
+      const root = createMinimalTrellisRoot();
+      try {
+        const { subagentRelease } = loadExtensionInternals(root);
+        const batch = { mode: "parallel", prompts: ["A", "B", "C", "D"] };
+        expect(subagentRelease(root, null, batch).released).toBe(false);
+        expect(
+          subagentRelease(root, null, batch, "请用4个子代理并行调研").released,
+        ).toBe(true);
       } finally {
         rmSync(root, { recursive: true, force: true });
       }

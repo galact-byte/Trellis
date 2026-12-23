@@ -62,7 +62,7 @@ describe("copilot getHooksConfig", () => {
 		);
 	});
 
-	it("defines SessionStart + userPromptSubmitted command hooks", () => {
+	it("defines session, dispatch and prompt command hooks", () => {
 		const parsed = JSON.parse(getHooksConfig()) as {
 			hooks?: Record<
 				string,
@@ -72,6 +72,7 @@ describe("copilot getHooksConfig", () => {
 
 		expect(Object.keys(parsed.hooks ?? {})).toEqual([
 			"SessionStart",
+			"preToolUse",
 			"userPromptSubmitted",
 		]);
 		expect(parsed.hooks?.SessionStart?.[0]?.type).toBe("command");

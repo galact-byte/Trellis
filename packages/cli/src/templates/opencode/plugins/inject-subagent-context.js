@@ -6,7 +6,8 @@
  * Uses OpenCode's tool.execute.before hook.
  */
 
-import { existsSync, readdirSync } from "fs"
+import { existsSync, mkdirSync, readdirSync, statSync } from "fs"
+import { createHash } from "node:crypto"
 import { join } from "path"
 import {
   TrellisContext,
@@ -423,17 +424,76 @@ function injectTrellisContextIntoBash(ctx, input, output, hostPlatform, env) {
   return true
 }
 
+// Never use prompt hints or the single-session injection fallback for authorization.
+async function canDispatch(ctx, client, input, args) {
+  const id = input.sessionID
+  if (!id || !client?.session || !args) return false
+  try {
+    const config = ctx.readFile(join(ctx.directory, '.trellis', 'config.yaml')) || ''
+    const modes = config.split(/\r?\n/).filter(line => /^dispatch_mode\s*:/.test(line))
+    if (modes.some(line => !/^dispatch_mode:\s*['"]?auto['"]?\s*(?:#.*)?$/.test(line))) return false
+    const path = { id }
+    const session = (await client.session.get({ path })).data
+    if (session?.id !== id || session.parentID) return false
+    const messages = (await client.session.messages({ path, query: { limit: 16 } })).data
+    const last = messages.findLast(m => m.info.role === 'user')
+    if (last?.info.sessionID !== id) return false
+    const text = last.parts.filter(p => p.type === 'text' && !p.synthetic && !p.ignored).map(p => p.text).join('\n').trim()
+    if (!text || /不要|禁止|不用|别用|不准|do not|don't|never|[?？]/i.test(text)) return false
+    if (/^(?:请)?(?:使用|用|启动|派发)(?:一个)?子代理|^(?:please )?(?:use|spawn|launch) (?:a )?sub-?agent\b/i.test(text)) return true
+    if (/^(?:好[的啊]?[,，、 ]*)?(?:那就?|就)?(?:按你(?:的)?推荐(?:的)?(?:方案)?来|按(?:这个|该)方案执行|可以[，, ]*执行吧|go ahead|proceed as recommended)[。.!！ ]*$/i.test(text)) {
+      const previous = messages[messages.indexOf(last) - 1]
+      if (!last.info.id || previous?.info.role !== 'assistant' || previous.info.sessionID !== id) return false
+      const plan = previous.parts.filter(p => p.type === 'text' && !p.synthetic && !p.ignored).map(p => p.text).join('\n')
+      if (/不要|禁止|不用|别用|不准|do not|don't|never/i.test(plan)) return false
+      const assignments = [...plan.matchAll(/^(?:推荐方案|派发安排)[：:] *(?:我将|将)?(?:使用|启动|派发)([一二两三123]?)个?子代理(独立审查|调研|实现)[。！.]?$/gm)]
+      if (assignments.length !== 1) return false
+      const [, number, job] = assignments[0]
+      if (args.subagent_type !== ({ 独立审查: 'trellis-check', 调研: 'trellis-research', 实现: 'trellis-implement' })[job]) return false
+      const count = /[二两2]/.test(number) ? 2 : /[三3]/.test(number) ? 3 : 1
+      const key = createHash('sha256').update(`${id}\0${last.info.id}`).digest('hex').slice(0, 24)
+      const runtime = join(ctx.directory, '.trellis', '.runtime')
+      mkdirSync(runtime, { recursive: true })
+      for (let index = 0; index < count; index++) {
+        try {
+          mkdirSync(join(runtime, `approved-${key}-${index}`))
+          return true
+        } catch (error) {
+          if (error.code !== 'EEXIST') return false
+        }
+      }
+      return false
+    }
+    if (args.subagent_type !== 'trellis-check') return false
+    if (/^(?:请)?独立审查|^(?:please )?(?:run )?an independent review/i.test(text)) return true
+    if (/^(?:按你推荐|按方案|同意|继续|执行吧|ok\b|proceed\b)/i.test(text)) return false
+    const ref = ctx.normalizeTaskRef(ctx.readContext(ctx.getContextKey(input))?.current_task || '')
+    if (!ref || args.prompt?.split(/\r?\n/, 2).join('\n') !== `Active task: ${ref}\nFinal trellis-check`) return false
+    const dir = ctx.resolveTaskDir(ref)
+    if (!dir || JSON.parse(ctx.readFile(join(dir, 'task.json'))).status !== 'in_progress' || !statSync(join(dir, 'design.md')).isFile()) return false
+    const key = createHash('sha256').update(ref).digest('hex').slice(0, 24)
+    mkdirSync(join(ctx.directory, '.trellis', '.runtime', `design-check-${key}`))
+    return true
+  } catch {
+    return false
+  }
+}
+
 // OpenCode plugin factory: `export default async (input) => hooks`.
 // OpenCode 1.2.x iterates every module export and invokes it as a function
 // (packages/opencode/src/plugin/index.ts — `for ([_, fn] of Object.entries(mod)) await fn(input)`);
 // the previous `{ id, server }` object shape failed with
 // `TypeError: fn is not a function` in 1.2.x.
-export default async ({ directory, platform: hostPlatform = process.platform, env = process.env }) => {
+export default async ({ directory, client, platform: hostPlatform = process.platform, env = process.env }) => {
   const ctx = new TrellisContext(directory)
   debugLog("inject", "Plugin loaded, directory:", directory)
 
   return {
       "tool.execute.before": async (input, output) => {
+        if (input?.tool?.toLowerCase() === 'task' && process.env.TRELLIS_HOOKS !== '0' && process.env.TRELLIS_DISABLE_HOOKS !== '1' &&
+            !await canDispatch(ctx, client, input, output?.args)) {
+          throw new Error('Trellis: sub-agent dispatch not released. Continue in the main session.')
+        }
         try {
           if (process.env.TRELLIS_HOOKS === "0" || process.env.TRELLIS_DISABLE_HOOKS === "1") {
             return

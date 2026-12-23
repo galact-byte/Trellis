@@ -73,6 +73,11 @@
             "type": "command",
             "command": "{{PYTHON_CMD}} .factory/hooks/inject-workflow-state.py",
             "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "{{PYTHON_CMD}} .factory/hooks/inject-subagent-context.py",
+            "timeout": 15
           }
         ]
       }

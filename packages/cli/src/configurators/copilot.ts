@@ -46,7 +46,7 @@ export function collectCopilotTemplates(): Map<string, string> {
   for (const hook of getAllHooks()) {
     files.set(`.github/copilot/hooks/${hook.name}`, hook.content);
   }
-  // Shared hooks (inject-workflow-state.py only). Copilot bundles its own
+  // Shared workflow and dispatch hooks. Copilot bundles its own
   // session-start.py above; sub-agent context is pull-based (class-2).
   for (const [k, v] of collectSharedHooks(".github/copilot/hooks", "copilot")) {
     files.set(k, v);

@@ -45,6 +45,16 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "^(Agent|Task)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{PYTHON_CMD}} .qoder/hooks/inject-subagent-context.py",
+            "timeout": 15
+          }
+        ]
+      },
+      {
         "matcher": "Bash|run_in_terminal",
         "hooks": [
           {
@@ -58,6 +68,11 @@
     "UserPromptSubmit": [
       {
         "hooks": [
+          {
+            "type": "command",
+            "command": "{{PYTHON_CMD}} .qoder/hooks/inject-subagent-context.py",
+            "timeout": 15
+          },
           {
             "type": "command",
             "command": "{{PYTHON_CMD}} .qoder/hooks/inject-workflow-state.py",

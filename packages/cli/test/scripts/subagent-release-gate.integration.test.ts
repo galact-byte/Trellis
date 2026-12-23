@@ -178,9 +178,84 @@ describe.skipIf(!python)(
       expect(r.stdout).not.toContain("GATE PRD");
     });
 
-    it("releases a check on a task that has design.md", () => {
+    const finalPrompt = `Active task: .trellis/tasks/${TASK}\nFinal trellis-check`;
+
+    it("gates native and custom dispatches, not unrelated tools", () => {
+      for (const role of ["Explore", "custom", ""]) {
+        const input = { subagent_type: role, prompt: "用子代理" };
+        expect(decision(runHook(input))).toBe("deny");
+        expect(runHook(input, { extra: { tool_name: "Read" } }).stdout).toBe(
+          "",
+        );
+      }
+    });
+
+    it.each([
+      "CODEBUDDY_PROJECT_DIR",
+      "FACTORY_PROJECT_DIR",
+      "ZCODE_PROJECT_DIR",
+    ])("%s binds a Task to its latest submitted turn", (key) => {
+      const env = { [key]: repo };
+      const submit = (prompt: string) =>
+        runHook(
+          {},
+          {
+            env,
+            extra: {
+              hook_event_name: "UserPromptSubmit",
+              prompt,
+              message_id: "m1",
+            },
+          },
+        );
+      const task = (session_id = "s-1") =>
+        runHook(
+          { subagent_type: "Explore" },
+          { env, extra: { session_id, tool_name: "Task", message_id: "m1" } },
+        );
+      expect(decision(task())).toBe("deny");
+      expect(submit("请用子代理调研").status).toBe(0);
+      expect(task().stdout).toBe("");
+      expect(decision(task("s-2"))).toBe("deny");
+      submit("按你推荐的来");
+      expect(decision(task())).toBe("deny");
+    });
+
+    it("binds approval to the immediately preceding recommendation and role", () => {
+      const plan = {
+        type: "assistant",
+        message: {
+          role: "assistant",
+          content: "推荐方案：使用子代理独立审查。",
+        },
+      };
+      const agree = userLine("按你推荐的来");
+      const check = (lines: unknown[], role = "trellis-check") =>
+        decision(
+          runHook(
+            { subagent_type: role, prompt: finalPrompt },
+            { transcript: writeTranscript(lines) },
+          ),
+        );
+      expect(check([plan, agree])).toBe("allow");
+      expect(check([plan, agree], "trellis-implement")).toBe("deny");
+      fs.writeFileSync(path.join(taskDir, "design.md"), "design");
+      expect(check([plan, userLine("换个方案"), agree])).toBe("deny");
+      expect(check([agree])).toBe("deny");
+      expect(check([plan, userLine("不用子代理")])).toBe("deny");
+    });
+
+    it("requires a final check marker on a task that has design.md", () => {
       fs.writeFileSync(path.join(taskDir, "design.md"), "GATE DESIGN\n");
-      const r = runHook({ subagent_type: "trellis-check", prompt: "Check it" });
+      expect(
+        decision(
+          runHook({ subagent_type: "trellis-check", prompt: "Check it" }),
+        ),
+      ).toBe("deny");
+      const r = runHook({
+        subagent_type: "trellis-check",
+        prompt: finalPrompt,
+      });
       expect(decision(r)).toBe("allow");
       expect(r.stdout).toContain("GATE PRD");
     });
@@ -216,7 +291,7 @@ describe.skipIf(!python)(
       const check = (text: string) =>
         decision(
           runHook(
-            { subagent_type: "trellis-check", prompt: "Check" },
+            { subagent_type: "trellis-check", prompt: finalPrompt },
             { transcript: writeTranscript([userLine(text)]) },
           ),
         );
@@ -305,7 +380,7 @@ describe.skipIf(!python)(
       expect(requested.status).toBe(0);
     });
 
-    it("leaves other hosts and nested sub-agent calls to the existing behaviour", () => {
+    it("preserves Cursor injection and rejects nested Claude dispatch", () => {
       const cursor = runHook(
         { subagent_type: "trellis-implement", prompt: "Implement it" },
         { env: { CURSOR_PROJECT_DIR: repo }, extra: { cursor_version: "1.0" } },
@@ -316,7 +391,7 @@ describe.skipIf(!python)(
         { subagent_type: "trellis-implement", prompt: "Implement it" },
         { extra: { agent_id: "a-1", agent_type: "trellis-implement" } },
       );
-      expect(decision(nested)).toBe("allow");
+      expect(decision(nested)).toBe("deny");
     });
   },
 );

@@ -33,10 +33,10 @@ export interface IdeHookTemplate {
 }
 
 /**
- * Get all Kiro IDE hook templates (`*.kiro.hook` JSON files).
+ * Get IDE hooks and the standalone CLI V3 dispatch configuration.
  * Content contains {{PYTHON_CMD}} placeholder that must be resolved before writing.
  */
 export const getIdeHooks = (): IdeHookTemplate[] =>
   listFiles("hooks")
-    .filter((f) => f.endsWith(".kiro.hook"))
+    .filter((f) => f.endsWith(".kiro.hook") || f === "trellis-dispatch.json")
     .map((f) => ({ name: f, content: readTemplate(`hooks/${f}`) }));

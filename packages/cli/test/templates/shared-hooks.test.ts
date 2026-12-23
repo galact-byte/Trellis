@@ -58,18 +58,15 @@ describe("shared-hooks capability table", () => {
     }
   });
 
-  it("inject-subagent-context.py is restricted to platforms with native sub-agent context delivery", () => {
-    // Codex uses SubagentStart.additionalContext; these remaining platforms
-    // are class-2 and load their context from an agent-definition prelude.
-    const class2 = new Set(["copilot", "gemini", "qoder", "trae"]);
-    for (const [platform, hooks] of Object.entries(SHARED_HOOKS_BY_PLATFORM)) {
-      const has = hooks.includes("inject-subagent-context.py");
-      if (class2.has(platform))
-        expect(
-          has,
-          `${platform} is class-2 pull-based and must not ship inject-subagent-context.py`,
-        ).toBe(false);
+  it("ships the dispatch hook to gated pull-based platforms", () => {
+    for (const platform of ["copilot", "gemini", "qoder"] as const) {
+      expect(SHARED_HOOKS_BY_PLATFORM[platform]).toContain(
+        "inject-subagent-context.py",
+      );
     }
+    expect(SHARED_HOOKS_BY_PLATFORM.trae).not.toContain(
+      "inject-subagent-context.py",
+    );
 
     expect(SHARED_HOOKS_BY_PLATFORM.codex).toContain(
       "inject-subagent-context.py",

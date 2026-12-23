@@ -1467,10 +1467,15 @@ function claimDesignCheck(root: string, dir: string): boolean {
   }
 }
 
+function explicitParallelCount(text: string | undefined, count: number): boolean {
+  const match = text?.normalize("NFKC").match(/(?:请|使用|启动|派发|用|开|\b(?:use|launch|spawn)\s+)[ \t]*([1-9]\d*|[四五六])\s*(?:个\s*子代理|sub-?agents?\b)/i);
+  return !!match && (Number(match[1]) || "四五六".indexOf(match[1]) + 4) === count;
+}
+
 function subagentRelease(
   root: string,
   key: string | null,
-  input: { agent?: string; mode?: string; prompts?: string[] },
+  input: { agent?: string; mode?: string; prompt?: string; prompts?: string[] },
   lastPrompt?: string,
 ): { released: boolean; reason: "parallel" | "design-check" | "user-request" | null } {
   const prompts = (input.prompts ?? []).filter(
@@ -1480,6 +1485,7 @@ function subagentRelease(
   if (readDispatchMode(root) === "inline" || SUBAGENT_REFUSAL_RE.test(lastPrompt ?? "")) return denied;
   if (input.mode === "parallel") {
     if (prompts.length !== input.prompts?.length) return denied;
+    if (prompts.length > 3 && !explicitParallelCount(lastPrompt, prompts.length)) return denied;
     const labels = prompts.map(p => p.normalize("NFKC").replace(/^\s*(?:任务|task\s*)[一二三四五六七八九十\d]+\s*:\s*/i, "").replace(/[。.!！?？,，;；\s]+$/u, "").trim().replace(/\s+/g, " "));
     if (labels.length < 2 || new Set(labels).size !== labels.length) return denied;
     if (labels.some(s => !s || /(?:根据|依赖|等|基于|接着|使用).{0,12}(?:上[一个步项]|前一|第[一二\d]+[步项]|任务\s*[A-Z\d])|\b(?:previous|preceding) (?:task|step|result|output)\b/i.test(s))) return denied;
@@ -1490,7 +1496,11 @@ function subagentRelease(
     return { released: true, reason: "user-request" };
   if (check && (!input.mode || input.mode === "single")) {
     const dir = readTaskDir(root, key);
-    if (dir && claimDesignCheck(root, dir)) return { released: true, reason: "design-check" };
+    if (!dir) return denied;
+    const [active, phase] = input.prompt?.split(/\r?\n/, 2) ?? [];
+    if (active === `Active task: ${relative(root, dir).split(sep).join("/")}` &&
+        phase === "Final trellis-check" && claimDesignCheck(root, dir))
+      return { released: true, reason: "design-check" };
   }
   return denied;
 }

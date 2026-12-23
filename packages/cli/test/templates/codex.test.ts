@@ -101,7 +101,11 @@ describe("codex native sub-agent hooks", () => {
       ".codex/hooks/inject-spec-context.py",
     );
 
-    expect(config.hooks.PreToolUse).toHaveLength(1);
+    expect(config.hooks.PreToolUse).toHaveLength(2);
+    expect(config.hooks.PreToolUse[1]?.matcher).toBe("^spawn_agent$");
+    expect(config.hooks.UserPromptSubmit[0]?.hooks[1]?.command).toContain(
+      "inject-subagent-context.py",
+    );
     expect(config.hooks.PreToolUse[0]?.matcher).toBe("Edit|Write");
     expect(config.hooks.PreToolUse[0]?.hooks[0]).toMatchObject({
       timeout: 15,

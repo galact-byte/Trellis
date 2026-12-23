@@ -21,6 +21,11 @@
               "type": "command",
               "command": "node \"${ZCODE_PROJECT_DIR}/.trellis/scripts/python.cjs\" \"${ZCODE_PROJECT_DIR}/.zcode/hooks/inject-workflow-state.py\"",
               "timeout": 15
+            },
+            {
+              "type": "command",
+              "command": "node \"${ZCODE_PROJECT_DIR}/.trellis/scripts/python.cjs\" \"${ZCODE_PROJECT_DIR}/.zcode/hooks/inject-subagent-context.py\"",
+              "timeout": 15
             }
           ]
         }

@@ -1152,8 +1152,14 @@ def _user_text(entry: Any) -> str | None:
     return "\n".join(t for t in texts if isinstance(t, str)) if texts else None
 
 
-def last_user_prompt(transcript_path: str) -> str:
-    """Latest user prompt in a Claude Code transcript; empty when unreadable."""
+PLAN_ACCEPTANCE = re.compile(r"(?:好[的啊]?[,，、 ]*)?(?:那就?|就)?(?:按你(?:的)?推荐(?:的)?(?:方案)?来|按(?:这个|该)方案执行|可以[，, ]*执行吧|go ahead|proceed as recommended)[。.!！ ]*", re.I)
+PLAN_ASSIGNMENT = re.compile(
+    r"(?:推荐方案|派发安排)[：:]\s*(?:我将|将)?(?:使用|启动|派发)([一二两三123]?)个?子代理(独立审查|调研|实现)[。！.]?"
+)
+
+
+def last_user_prompt(transcript_path: str, session: str = "") -> tuple[str, str, str]:
+    """Return the last user turn and only its adjacent assistant recommendation."""
     try:
         with open(transcript_path, "rb") as fh:
             fh.seek(0, os.SEEK_END)
@@ -1161,15 +1167,56 @@ def last_user_prompt(transcript_path: str) -> str:
             fh.seek(max(0, size - TRANSCRIPT_TAIL_BYTES))
             tail = fh.read().decode("utf-8", errors="replace")
     except OSError:
-        return ""
+        return "", "", ""
+    prompt = None
+    turn = ""
     for line in reversed(tail.splitlines()):
         try:
-            text = _user_text(json.loads(line))
-        except (json.JSONDecodeError, ValueError):
+            entry = json.loads(line)
+        except ValueError:
             continue
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("sessionId", session) != session:
+            break
+        text = _user_text(entry)
         if text is not None:
-            return text
-    return ""
+            if prompt is not None:
+                break
+            prompt = text
+            if not PLAN_ACCEPTANCE.fullmatch(prompt.strip()):
+                break
+            turn = entry.get("uuid") or str(size - len(tail.encode()) + tail.rfind(line))
+        elif prompt is not None and entry.get("type") == "assistant":
+            message = entry.get("message")
+            if isinstance(message, dict) and message.get("role") == "assistant":
+                content = message.get("content")
+                if isinstance(content, list):
+                    content = "\n".join(b["text"] for b in content if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str))
+                if isinstance(content, str):
+                    return prompt, content, str(turn)
+            break
+    return prompt or "", "", ""
+
+
+def _approved_assignment(root: str, session: str, turn: str, plan: str, role: str) -> bool:
+    assignments = [m for line in plan.splitlines() if (m := PLAN_ASSIGNMENT.fullmatch(line.strip()))]
+    if not session or not turn or len(assignments) != 1 or SUBAGENT_REFUSAL_RE.search(plan):
+        return False
+    number, job = assignments[0].groups()
+    if role != {"独立审查": AGENT_CHECK, "调研": AGENT_RESEARCH, "实现": AGENT_IMPLEMENT}[job]:
+        return False
+    count = {"两": 2, "二": 2, "2": 2, "三": 3, "3": 3}.get(number, 1)
+    key = hashlib.sha256(f"{session}\0{turn}".encode()).hexdigest()[:24]
+    for index in range(count):
+        try:
+            (Path(root) / DIR_WORKFLOW / ".runtime" / f"approved-{key}-{index}").mkdir(parents=True)
+            return True
+        except FileExistsError:
+            continue
+        except OSError:
+            break
+    return False
 
 
 def _claim_design_check(repo_root: str, task_dir: str) -> bool:
@@ -1190,15 +1237,48 @@ def _claim_design_check(repo_root: str, task_dir: str) -> bool:
         return False
 
 
+def _submitted_intent(root: str, platform: str, data: dict, *, submit: bool = False) -> str:
+    """Store only a decision; Droid also supplies a per-prompt message id."""
+    session = _string_value(data.get("session_id"))
+    if not session:
+        return "deny"
+    field = {"droid": "message_id", "codex": "turn_id"}.get(platform)
+    message = _string_value(data.get(field)) if field else ""
+    if platform == "codex" and not message:
+        return "deny"
+    key = hashlib.sha256(session.encode()).hexdigest()
+    file = Path(root) / DIR_WORKFLOW / ".runtime" / f"{platform}-dispatch-{key}.json"
+    try:
+        if submit:
+            sys.path.insert(0, str(Path(root) / DIR_WORKFLOW / "scripts"))
+            from common.io import write_text_atomic
+
+            text = _string_value(data.get("prompt"))
+            decision = "deny"
+            if text and not SUBAGENT_REFUSAL_RE.search(text) and not PLAN_ACCEPTANCE.fullmatch(text.strip()):
+                if REVIEW_REQUEST_RE.search(text):
+                    decision = "review"
+                else:
+                    decision = "allow" if user_requests_subagent(text) else "check"
+            file.parent.mkdir(parents=True, exist_ok=True)
+            if not write_text_atomic(file, json.dumps([message, decision])):
+                file.unlink(missing_ok=True)
+            return "deny"
+        previous, decision = json.loads(file.read_text(encoding="utf-8"))
+        return decision if previous == message else "deny"
+    except (ImportError, OSError, TypeError, ValueError):
+        return "deny"
+
+
 def subagent_block_reason(
     input_data: dict, subagent_type: str, repo_root: str, task_dir: str | None
 ) -> str | None:
-    """Enforce inline mode on supported Task hooks; only Claude uses transcript rules."""
+    """Decide release before any role-specific context injection."""
     platform = _detect_platform(input_data)
-    if platform not in ("claude", "codebuddy", "droid"):
+    if platform not in ("claude", "codebuddy", "droid", "zcode"):
         return None
-    if platform == "claude" and input_data.get("agent_id"):
-        return None
+    if input_data.get("agent_id"):
+        return SUBAGENT_NOT_RELEASED
     try:
         from common.config import get_dispatch_mode  # type: ignore[import-not-found]
     except ImportError:
@@ -1207,9 +1287,16 @@ def subagent_block_reason(
     if get_dispatch_mode(Path(repo_root)) == "inline":
         return "dispatch_mode: inline — work in the main session."
     if platform != "claude":
-        return None
-    transcript = input_data.get("transcript_path")
-    prompt = last_user_prompt(transcript) if isinstance(transcript, str) else ""
+        intent = _submitted_intent(repo_root, platform, input_data)
+        if intent == "allow" or (intent == "review" and subagent_type == AGENT_CHECK):
+            return None
+        if intent != "check":
+            return SUBAGENT_NOT_RELEASED
+    transcript = input_data.get("transcript_path") if platform == "claude" else None
+    session = _string_value(input_data.get("session_id"))
+    prompt, plan, turn = last_user_prompt(transcript, session) if isinstance(transcript, str) else ("", "", "")
+    if PLAN_ACCEPTANCE.fullmatch(prompt.strip()):
+        return None if _approved_assignment(repo_root, session, turn, plan, subagent_type) else SUBAGENT_NOT_RELEASED
     if SUBAGENT_REFUSAL_RE.search(prompt):
         return SUBAGENT_NOT_RELEASED
     if user_requests_subagent(prompt):
@@ -1217,9 +1304,36 @@ def subagent_block_reason(
     if subagent_type == AGENT_CHECK:
         if REVIEW_REQUEST_RE.search(prompt):
             return None
-        if task_dir and _claim_design_check(repo_root, task_dir):
+        header = _string_value(_parse_hook_input(input_data)[1]).splitlines()[:2]
+        if task_dir and header == [f"Active task: {task_dir}", "Final trellis-check"] and _claim_design_check(repo_root, task_dir):
             return None
     return SUBAGENT_NOT_RELEASED
+
+
+def _codex_release(root: Path, data: dict) -> bool:
+    if data.get("agent_id"):
+        return False
+    sys.path.insert(0, str(root / DIR_WORKFLOW / "scripts"))
+    from common.config import get_codex_dispatch_mode
+
+    if get_codex_dispatch_mode(root) == "inline":
+        return False
+    intent = _submitted_intent(str(root), "codex", data)
+    if intent == "allow":
+        return True
+    args = data.get("tool_input")
+    if not isinstance(args, dict) or args.get("agent_type") != AGENT_CHECK:
+        return False
+    if intent == "review":
+        return True
+    if intent != "check":
+        return False
+    task = get_current_task(str(root), data, platform="codex",
+                            allow_single_session_fallback=False,
+                            allow_environment_context=False, require_existing=True)
+    header = _string_value(args.get("message")).splitlines()[:2]
+    return bool(task and header == [f"Active task: {task}", "Final trellis-check"]
+                and _claim_design_check(str(root), task))
 
 
 def _read_input() -> dict:
@@ -1250,6 +1364,135 @@ def _read_input() -> dict:
         return {}
 
 
+def _cursor_dispatch(data: dict, submitting: bool) -> bool:
+    """Bind authorization to the parent turn, never to agent-supplied text."""
+    root = Path(__file__).resolve().parents[2]
+    parent = data.get("parent_conversation_id") if not submitting else None
+    conversation = _string_value(parent or data.get("conversation_id"))
+    generation = _string_value(data.get("generation_id"))
+    if not conversation or not generation:
+        return False
+    sys.path.insert(0, str(root / DIR_WORKFLOW / "scripts"))
+    from common.config import get_dispatch_mode
+    from common.io import write_text_atomic
+
+    key = hashlib.sha256(conversation.encode()).hexdigest()
+    state = root / DIR_WORKFLOW / ".runtime" / f"cursor-dispatch-{key}.json"
+    if submitting:
+        prompt = _string_value(data.get("prompt"))
+        decision = "deny"
+        if prompt and not SUBAGENT_REFUSAL_RE.search(prompt):
+            decision = "allow" if user_requests_subagent(prompt) else "check"
+        state.parent.mkdir(parents=True, exist_ok=True)
+        return write_text_atomic(state, json.dumps([generation, decision]))
+
+    turn, decision = json.loads(state.read_text(encoding="utf-8"))
+    if turn != generation or decision not in ("allow", "check"):
+        return False
+    if get_dispatch_mode(root) == "inline":
+        return False
+    if decision == "allow":
+        return True
+    # A single is_parallel_worker flag proves neither batch size nor independence.
+    if data.get("subagent_type") != AGENT_CHECK:
+        return False
+    task = get_current_task(
+        str(root), {"conversation_id": conversation}, platform="cursor",
+        allow_single_session_fallback=False, allow_environment_context=False,
+        require_existing=True,
+    )
+    if not task:
+        return False
+    # Cursor has no phase field. Require the workflow's explicit final-check
+    # declaration as well as the independently resolved task and atomic claim.
+    header = f"Active task: {task}\nFinal trellis-check"
+    description = _string_value(data.get("task")).replace("\r\n", "\n")
+    if description.startswith("<!-- trellis-hook-injected -->\n# Check Agent Task"):
+        description = description.rpartition("\n## Your Task\n\n")[2]
+    if description != header and not description.startswith(header + "\n"):
+        return False
+    return _claim_design_check(str(root), task)
+
+
+def _gemini_agent(root: Path, name: str) -> bool:
+    # Gemini exposes agents as individual tools, not a generic Task tool.
+    if name in (*AGENTS_ALL, "codebase_investigator", "cli_help", "generalist", "browser_agent"):
+        return True
+    for base in (root, Path.home()):
+        for profile in (base / ".gemini" / "agents").glob("*.md"):
+            try:
+                with profile.open(encoding="utf-8-sig") as stream:
+                    header = stream.read(8192).split("---", 2)
+                if len(header) == 3 and not header[0].strip():
+                    match = re.search(r'''(?m)^name:\s*['"]?([\w.-]+)''', header[1])
+                    if match and match[1] == name:
+                        return True
+            except (OSError, UnicodeError):
+                continue
+    return False
+
+
+def _dispatch_only(data: dict, platform: str, submit: bool) -> None:
+    # Pull-based agents keep loading their own context. Do not rewrite inputs
+    # or grant a platform permission when Trellis has no objection.
+    root = Path(__file__).resolve().parents[3 if platform == "copilot" else 2]
+    data["session_id"] = data.get("session_id") or data.get("sessionId")
+    if submit:
+        _submitted_intent(str(root), platform, data, submit=True)
+        return
+    tool = _string_value(data.get("tool_name") or data.get("toolName"))
+    if platform == "gemini":
+        if not _gemini_agent(root, tool):
+            return
+    elif platform == "reasonix":
+        # The host matcher selects delegation tools. Ordinary skills run inline.
+        if tool in ("run_skill", "read_only_skill"):
+            args = data.get("toolArgs")
+            name = _string_value(args.get("name")) if isinstance(args, dict) else ""
+            if not re.fullmatch(r"[\w.-]+", name) or name in (".", ".."):
+                return
+            skill = root / ".reasonix" / "skills" / name / "SKILL.md"
+            try:
+                header = skill.read_text(encoding="utf-8").split("---", 2)
+            except (OSError, UnicodeError):
+                return
+            if len(header) != 3 or not re.search(r"(?im)^runAs:\s*['\"]?subagent['\"]?\s*$", header[1]):
+                return
+    elif tool.lower() not in ("task", "agent", "invoke_sub_agent"):
+        return
+    args = data.get("tool_input") or data.get("toolArgs") or {}
+    released = False
+    try:
+        if isinstance(args, str):
+            args = json.loads(args)
+        sys.path.insert(0, str(root / DIR_WORKFLOW / "scripts"))
+        from common.config import get_dispatch_mode
+
+        if isinstance(args, dict) and not data.get("agent_id") and not data.get("agentId") and get_dispatch_mode(root) != "inline":
+            intent = _submitted_intent(str(root), platform, data)
+            role = tool if platform == "gemini" else (args.get("subagent_type") or args.get("agent_type") or args.get("name"))
+            released = intent == "allow" or (intent == "review" and role == AGENT_CHECK)
+            if intent == "check" and role == AGENT_CHECK:
+                task = get_current_task(str(root), data, platform=platform,
+                                        allow_single_session_fallback=False, allow_environment_context=False)
+                header = _string_value(args.get("prompt") or args.get("query")).splitlines()[:2]
+                released = bool(task and header == [f"Active task: {task}", "Final trellis-check"] and _claim_design_check(str(root), task))
+    except (ImportError, OSError, ValueError, TypeError):
+        released = False
+    if released:
+        return
+    decision = {"permissionDecision": "deny", "permissionDecisionReason": SUBAGENT_NOT_RELEASED}
+    if platform == "reasonix":
+        print(SUBAGENT_NOT_RELEASED, file=sys.stderr)
+        sys.exit(2)
+    if platform == "copilot":
+        print(json.dumps(decision))
+    elif platform == "gemini":
+        print(json.dumps({"decision": "deny", "reason": SUBAGENT_NOT_RELEASED}))
+    else:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", **decision}}))
+
+
 def main():
     if os.environ.get("TRELLIS_HOOKS") == "0" or os.environ.get("TRELLIS_DISABLE_HOOKS") == "1":
         sys.exit(0)
@@ -1258,7 +1501,54 @@ def main():
     if not isinstance(input_data, dict):
         sys.exit(0)
 
-    if _hook_event_name(input_data) == "SubagentStart":
+    host = Path(__file__).resolve().parents[1].name
+    if host == ".reasonix":
+        _dispatch_only(input_data, "reasonix", input_data.get("event") == "UserPromptSubmit")
+        return
+    if host in (".gemini", ".qoder"):
+        event = _hook_event_name(input_data)
+        _dispatch_only(input_data, host[1:], event in ("BeforeAgent", "UserPromptSubmit"))
+        return
+    if len(sys.argv) == 3 and sys.argv[1] in ("kiro", "copilot"):
+        _dispatch_only(input_data, sys.argv[1], sys.argv[2] == "submit")
+        return
+    event = _hook_event_name(input_data)
+    if ".codex" in Path(__file__).parts and event in ("UserPromptSubmit", "PreToolUse"):
+        root = Path(__file__).resolve().parents[2]
+        if event == "UserPromptSubmit":
+            _submitted_intent(str(root), "codex", input_data, submit=True)
+            return
+        if input_data.get("tool_name") == "spawn_agent":
+            try:
+                released = _codex_release(root, input_data)
+            except (ImportError, OSError, TypeError, ValueError):
+                released = False
+            if not released:
+                print(SUBAGENT_NOT_RELEASED, file=sys.stderr)
+                sys.exit(2)
+        return
+    if event == "UserPromptSubmit":
+        platform = _detect_platform(input_data)
+        if platform in ("codebuddy", "droid", "zcode"):
+            root = find_repo_root(input_data.get("cwd", os.getcwd()))
+            if root:
+                _submitted_intent(root, platform, input_data, submit=True)
+        return
+    if event in ("beforeSubmitPrompt", "subagentStart") and ".cursor" in Path(__file__).parts:
+        submitting = event == "beforeSubmitPrompt"
+        try:
+            released = _cursor_dispatch(input_data, submitting)
+        except (OSError, ValueError, TypeError, ImportError):
+            released = False
+        if submitting:
+            print(json.dumps({"continue": True}))
+        elif released:
+            print(json.dumps({"permission": "allow"}))
+        else:
+            print(json.dumps({"permission": "deny", "user_message": SUBAGENT_NOT_RELEASED}))
+        return
+
+    if event == "SubagentStart":
         try:
             _handle_codex_subagent_start(input_data)
         except Exception:
@@ -1270,8 +1560,9 @@ def main():
     subagent_type, original_prompt, tool_input = _parse_hook_input(input_data)
     cwd = input_data.get("cwd", os.getcwd())
 
-    # Only handle subagent types we care about
-    if subagent_type not in AGENTS_ALL:
+    # Native and custom agents need a release decision, not Trellis context.
+    dispatch = _string_value(input_data.get("tool_name") or input_data.get("toolName")).lower() in ("task", "agent", "subagent")
+    if not dispatch and subagent_type not in AGENTS_ALL:
         sys.exit(0)
 
     # Find repo root
@@ -1283,7 +1574,7 @@ def main():
     task_dir = get_current_task(
         repo_root,
         input_data,
-        allow_single_session_fallback=True,
+        allow_single_session_fallback=_detect_platform(input_data) not in ("claude", "droid", "codebuddy", "zcode"),
     )
 
     # Decide release before the task checks below: those exit without a
@@ -1297,6 +1588,9 @@ def main():
                 "permissionDecisionReason": block_reason,
             }
         }, ensure_ascii=False))
+        sys.exit(0)
+
+    if subagent_type not in AGENTS_ALL:
         sys.exit(0)
 
     # implement/check need task directory

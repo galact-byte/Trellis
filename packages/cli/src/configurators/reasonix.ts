@@ -14,7 +14,9 @@
 import { AI_TOOLS } from "../types/ai-tools.js";
 import { getAllAgents } from "../templates/reasonix/index.js";
 import {
+  collectSharedHooks,
   collectSkillTemplates,
+  resolvePlaceholders,
   resolveAllAsSkills,
   resolveBundledSkills,
 } from "./shared.js";
@@ -58,5 +60,29 @@ export function collectReasonixTemplates(): Map<string, string> {
     files.set(`.reasonix/skills/${agent.name}/SKILL.md`, agent.content);
   }
 
+  for (const [path, content] of collectSharedHooks(
+    ".reasonix/hooks",
+    "reasonix",
+  )) {
+    files.set(path, content);
+  }
+  const command = resolvePlaceholders(
+    "{{PYTHON_CMD}} .reasonix/hooks/inject-subagent-context.py",
+  );
+  const hooks = {
+    UserPromptSubmit: [{ command, timeout: 10000 }],
+    PreToolUse: [
+      {
+        match:
+          "task|read_only_task|parallel_tasks|fleet|explore|locate|research|review|security_review|run_skill|read_only_skill",
+        command,
+        timeout: 10000,
+      },
+    ],
+  };
+  files.set(
+    ".reasonix/settings.json",
+    JSON.stringify({ hooks }, null, 2) + "\n",
+  );
   return files;
 }

@@ -976,19 +976,28 @@ function subagentBlockReason(
    lastPrompt?: string,
 ): string | null {
    const agents = taskToolAgents(input).map(trellisAgentName);
-   if (!agents.some((a) => a !== null)) return null;
+   if (!agents.length) return SUBAGENT_NOT_RELEASED;
    if (isInlineDispatch(projectRoot) || SUBAGENT_REFUSAL_RE.test(lastPrompt ?? "")) return SUBAGENT_NOT_RELEASED;
    if (agents.length >= 2) {
+      if (agents.length > 3) {
+         const match = lastPrompt?.normalize("NFKC").match(/(?:请|使用|启动|派发|用|开|\b(?:use|launch|spawn)\s+)[ \t]*([1-9]\d*|[四五六])\s*(?:个\s*子代理|sub-?agents?\b)/i);
+         if (!match || (Number(match[1]) || "四五六".indexOf(match[1]) + 4) !== agents.length) return SUBAGENT_NOT_RELEASED;
+      }
       const { tasks } = input as { tasks: { task?: unknown }[] };
       const labels = tasks.map((t) => typeof t?.task === "string" ? t.task.normalize("NFKC").replace(/^\s*(?:任务|task\s*)[一二三四五六七八九十\d]+\s*:\s*/i, "").replace(/[。.!！?？,，;；\s]+$/u, "").trim().replace(/\s+/g, " ") : "");
       if (labels.some(s => !s || /(?:根据|依赖|等|基于|接着|使用).{0,12}(?:上[一个步项]|前一|第[一二\d]+[步项]|任务\s*[A-Z\d])|\b(?:previous|preceding) (?:task|step|result|output)\b/i.test(s))) return SUBAGENT_NOT_RELEASED;
       return new Set(labels).size === tasks.length ? null : SUBAGENT_NOT_RELEASED;
    }
-   if (userRequestsSubagent(lastPrompt)) return null;
+   if (userRequestsSubagent(lastPrompt) && (agents[0] === "trellis-check" || SUBAGENT_REQUEST_RE.test(lastPrompt ?? ""))) return null;
    if (agents[0] === "trellis-check") {
       if (REVIEW_REQUEST_RE.test(lastPrompt ?? "")) return null;
       const { taskDir, status } = resolveActiveTaskStatus(projectRoot, contextKey);
-      if (taskDir && status === "in_progress" && claimDesignCheck(projectRoot, taskDir)) return null;
+      const args = input as { task?: unknown; tasks?: { task?: unknown }[] };
+      const text = args.tasks?.[0]?.task ?? args.task;
+      const [active, phase] = typeof text === "string" ? text.split(/\r?\n/, 2) : [];
+      if (taskDir && status === "in_progress" && phase === "Final trellis-check" &&
+         active === `Active task: ${relative(projectRoot, taskDir).split("\\").join("/")}` &&
+         claimDesignCheck(projectRoot, taskDir)) return null;
    }
    return SUBAGENT_NOT_RELEASED;
 }

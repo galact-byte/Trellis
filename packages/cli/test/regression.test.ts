@@ -5652,6 +5652,15 @@ print(json.dumps({
       ),
     );
 
+    runPython(
+      path.join(".codebuddy", "hooks", "inject-subagent-context.py"),
+      JSON.stringify({
+        hook_event_name: "UserPromptSubmit",
+        session_id: "parent-a",
+        prompt: "请使用子代理实现",
+        cwd: tmpDir,
+      }),
+    );
     const unicodePrompt = "检查测试质量。\n第二行 TOKEN_CODEBUDDY_HOOK_TEST";
     const hookOutput = runPython(
       path.join(".codebuddy", "hooks", "inject-subagent-context.py"),
@@ -10630,9 +10639,9 @@ describe("regression: class-2 platforms use pull-based sub-agent context", () =>
         fs.rmSync(tmpDir, { recursive: true, force: true });
       });
 
-      it("does NOT install inject-subagent-context.py", () => {
+      it("installs the dispatch gate alongside pull-based agents", () => {
         const hooks = fs.readdirSync(path.join(tmpDir, hooksDir));
-        expect(hooks).not.toContain("inject-subagent-context.py");
+        expect(hooks).toContain("inject-subagent-context.py");
       });
 
       it("implement/check definitions contain pull-based prelude", () => {
@@ -10676,7 +10685,7 @@ describe("regression: class-2 platforms use pull-based sub-agent context", () =>
         }
       });
 
-      it("hook config does not reference inject-subagent-context.py", () => {
+      it("registers the dispatch gate on submit and before tool use", () => {
         const configPaths = [
           ".qoder/settings.json",
           ".gemini/settings.json",
@@ -10687,7 +10696,16 @@ describe("regression: class-2 platforms use pull-based sub-agent context", () =>
           const full = path.join(tmpDir, p);
           if (fs.existsSync(full)) {
             const txt = fs.readFileSync(full, "utf-8");
-            expect(txt).not.toContain("inject-subagent-context.py");
+            const events = JSON.parse(txt).hooks;
+            for (const event of id === "gemini"
+              ? ["BeforeAgent", "BeforeTool"]
+              : id === "copilot"
+                ? ["userPromptSubmitted", "preToolUse"]
+                : ["UserPromptSubmit", "PreToolUse"]) {
+              expect(JSON.stringify(events[event])).toContain(
+                "inject-subagent-context.py",
+              );
+            }
           }
         }
       });

@@ -346,7 +346,13 @@ describe("omp templates", () => {
           ((await gate(root, check)) as { block?: boolean } | undefined)?.block,
         ).toBe(true);
         fs.writeFileSync(path.join(taskDir, "design.md"), "# Design\n");
-        expect(await gate(root, check)).toBeUndefined();
+        expect(await gate(root, check)).toMatchObject({ block: true });
+        expect(
+          await gate(root, {
+            ...check,
+            task: "Active task: .trellis/tasks/08-13-context-limits\nFinal trellis-check",
+          }),
+        ).toBeUndefined();
       } finally {
         fs.rmSync(root, { recursive: true, force: true });
       }
@@ -402,7 +408,7 @@ describe("omp templates", () => {
       try {
         const check = {
           agent: "trellis-check",
-          task: "Review",
+          task: "Active task: .trellis/tasks/08-13-context-limits\nFinal trellis-check",
           solutionSpace: "",
         };
         const status = (value: string) =>
@@ -431,13 +437,13 @@ describe("omp templates", () => {
           .toMatchObject({ block: true });
         expect
           .soft(await gate(root, { agent: "explore", task: "Find" }))
-          .toBeUndefined();
+          .toMatchObject({ block: true });
       } finally {
         fs.rmSync(root, { recursive: true, force: true });
       }
     });
 
-    it("leaves non-Trellis task agents alone", async () => {
+    it("gates native and custom agents before context injection", async () => {
       const { root } = makeOmpProject();
       try {
         expect(
@@ -446,7 +452,18 @@ describe("omp templates", () => {
             task: "Find it",
             solutionSpace: "",
           }),
-        ).toBeUndefined();
+        ).toMatchObject({ block: true });
+        const custom = { agent: "custom", task: "Find it" };
+        expect(await gate(root, custom)).toMatchObject({ block: true });
+        expect(await gate(root, custom, "请用子代理调研")).toBeUndefined();
+        expect(
+          await gate(root, {
+            tasks: [1, 2, 3, 4].map((n) => ({
+              ...custom,
+              task: `Review ${n}`,
+            })),
+          }),
+        ).toMatchObject({ block: true });
       } finally {
         fs.rmSync(root, { recursive: true, force: true });
       }

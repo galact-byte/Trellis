@@ -1000,6 +1000,22 @@ describe("opencode TrellisContext single-session fallback", () => {
   });
 });
 
+function parentClient(prompt = "请使用子代理调研", parentID?: string) {
+  return {
+    session: {
+      get: async () => ({ data: { id: "stranger", parentID } }),
+      messages: async () => ({
+        data: [
+          {
+            info: { role: "user", sessionID: "stranger" },
+            parts: [{ type: "text", text: prompt }],
+          },
+        ],
+      }),
+    },
+  };
+}
+
 describe("opencode inject-subagent-context (issue #264)", () => {
   let dir: string;
   let hooks: TaskToolHooks;
@@ -1009,12 +1025,78 @@ describe("opencode inject-subagent-context (issue #264)", () => {
     hooks = (await injectSubagentContextPlugin({
       directory: dir,
       platform: "linux",
+      client: parentClient(),
       env: {},
     })) as TaskToolHooks;
   });
 
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("limits approval to the adjacent recommendation, role and count", async () => {
+    const client = parentClient("按你推荐的来");
+    const user = (await client.session.messages()).data[0];
+    const data = [
+      {
+        info: { role: "assistant", sessionID: "stranger" },
+        parts: [{ type: "text", text: "派发安排：使用一个子代理调研" }],
+      },
+      { ...user, info: { ...user.info, id: "approval" } },
+    ];
+    const plugin = (await injectSubagentContextPlugin({
+      directory: dir,
+      client: {
+        session: { ...client.session, messages: async () => ({ data }) },
+      },
+    })) as TaskToolHooks;
+    const run = (subagent_type: string) =>
+      plugin["tool.execute.before"](
+        { tool: "task", sessionID: "stranger" },
+        { args: { subagent_type, prompt: "research" } },
+      );
+    await expect(run("explore")).rejects.toThrow(/dispatch/);
+    await run("trellis-research");
+    await expect(run("trellis-research")).rejects.toThrow(/dispatch/);
+  });
+
+  it("gates native, custom and Trellis tasks before injection", async () => {
+    const run = async (
+      text: string,
+      subagent_type = "explore",
+      prompt = "请用子代理调研",
+      parent?: string,
+    ) => {
+      const plugin = (await injectSubagentContextPlugin({
+        directory: dir,
+        client: parentClient(text, parent),
+      })) as TaskToolHooks;
+      return plugin["tool.execute.before"](
+        { tool: "task", sessionID: "stranger" },
+        { args: { subagent_type, prompt } },
+      );
+    };
+    await run("请使用子代理调研");
+    await expect(run("继续")).rejects.toThrow(/dispatch/);
+    await expect(run("按你推荐的来", "custom")).rejects.toThrow(/dispatch/);
+    await expect(
+      run("请使用子代理调研", "custom", "x", "parent"),
+    ).rejects.toThrow(/dispatch/);
+    const ref = ".trellis/tasks/demo-task";
+    writeSessionFile(dir, "opencode_stranger", ref);
+    writeFileSync(join(dir, ref, "design.md"), "Design");
+    writeFileSync(
+      join(dir, ref, "task.json"),
+      JSON.stringify({ status: "in_progress" }),
+    );
+    const check = (text = "完成实现") =>
+      run(text, "trellis-check", `Active task: ${ref}\nFinal trellis-check`);
+    await expect(check("不要用子代理")).rejects.toThrow(/dispatch/);
+    await expect(run("完成实现", "trellis-check")).rejects.toThrow(/dispatch/);
+    await check();
+    await expect(check()).rejects.toThrow(/dispatch/);
+    writeFileSync(join(dir, ".trellis/config.yaml"), "dispatch_mode: inline\n");
+    await expect(run("请使用子代理调研")).rejects.toThrow(/dispatch/);
   });
 
   it("mutates implement prompt using single-session fallback when sessionID misses", async () => {
@@ -1591,6 +1673,7 @@ describe("opencode context injection limits (issue #441)", () => {
     const hooks = (await injectSubagentContextPlugin({
       directory: dir,
       platform: "linux",
+      client: parentClient(),
       env: {},
     })) as TaskToolHooks;
     const output: TaskToolOutput = {

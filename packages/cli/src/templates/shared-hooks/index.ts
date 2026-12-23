@@ -38,6 +38,7 @@ export type SharedHookPlatform =
   | "opencode"
   | "gemini"
   | "qoder"
+  | "reasonix"
   | "copilot"
   | "codebuddy"
   | "droid"
@@ -124,18 +125,21 @@ export const SHARED_HOOKS_BY_PLATFORM: Record<
   opencode: ["inject-spec-context.py"],
   pi: ["inject-spec-context.py"],
   gemini: [
+    "inject-subagent-context.py",
     "inject-spec-context.py",
     "session-start.py",
     "inject-shell-session-context.py",
     "inject-workflow-state.py",
   ],
   qoder: [
+    "inject-subagent-context.py",
     "inject-spec-context.py",
     "session-start.py",
     "inject-shell-session-context.py",
     "inject-workflow-state.py",
   ],
-  copilot: ["inject-workflow-state.py"],
+  copilot: ["inject-workflow-state.py", "inject-subagent-context.py"],
+  reasonix: ["inject-subagent-context.py"],
   codebuddy: [
     "inject-spec-context.py",
     "session-start.py",

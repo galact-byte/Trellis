@@ -93,8 +93,9 @@ it.skipIf(!available).each(["codebuddy", "droid", "qoder", "gemini"] as const)(
           })?.permissionDecision,
         ).toBe("deny");
         expect(
-          run("PreToolUse", "Task", { [role]: "unrelated", prompt: "query" }),
-        ).toBeUndefined();
+          run("PreToolUse", "Task", { [role]: "unrelated", prompt: "query" })
+            ?.permissionDecision,
+        ).toBe("deny");
       }
       expect(
         run("PostToolUse", "Edit", { file_path: "src/example.ts" })
@@ -222,7 +223,11 @@ it
       config.hooks.BeforeAgent ??
       config.hooks.userPromptSubmit ??
       config.hooks.sessionStart;
-    const cmd = (events[0].hooks?.[0] ?? events[0]).command;
+    const cmd = (events[0].hooks ?? events).find((entry: { command: string }) =>
+      entry.command.includes(
+        id === "cursor" ? "session-start.py" : "inject-workflow-state.py",
+      ),
+    ).command;
     expect(cmd).toMatch(/^node -e /);
     expect(cmd).toContain("python.cjs");
     mkdirSync(join(cwd, ".trellis/scripts"));

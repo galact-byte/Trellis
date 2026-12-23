@@ -472,7 +472,7 @@ export const AI_TOOLS: Record<AITool, AIToolConfig> = {
     configDir: ".reasonix",
     cliFlag: "reasonix",
     defaultChecked: false,
-    hasPythonHooks: false,
+    hasPythonHooks: true,
     templateContext: {
       cmdRefPrefix: "/skill trellis-",
       executorAI: "Bash scripts or tool calls",
