@@ -5,6 +5,12 @@
     "packages/cli/src/templates/**/*.py"
   ],
   "exclude": ["**/node_modules", "**/__pycache__", "dist"],
+  "executionEnvironments": [
+    {
+      "root": "packages/cli/src/templates/shared-hooks",
+      "extraPaths": ["packages/cli/src/templates/trellis/scripts"]
+    }
+  ],
   "typeCheckingMode": "standard",
   "pythonVersion": "3.9",
   "reportMissingImports": true,

@@ -40,6 +40,8 @@ jobs:
           node packages/cli/scripts/release-preflight.js check-versions "${args[@]}"
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      - name: Typecheck Python
+        run: pnpm --filter @galact-byte/trellis lint:py
       - run: pnpm build
       - run: pnpm --filter @galact-byte/trellis-core test --maxWorkers=1
       - run: pnpm --filter @galact-byte/trellis test --maxWorkers=1
