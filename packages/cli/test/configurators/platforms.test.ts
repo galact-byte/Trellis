@@ -420,6 +420,22 @@ describe("platform parity", () => {
 });
 
 describe("rendered task triage", () => {
+  it.each(PLATFORM_IDS)("%s preserves task boundaries", (id) => {
+    const files = [...collectPlatformTemplates(id)];
+    for (const [entry, marker] of [
+      ["brainstorm", "one shared outcome"],
+      ["continue", "switch only on completion"],
+      ["finish-work", "Spec review:"],
+    ] as const) {
+      const matches = files.filter(([path]) => path.includes(entry));
+      expect(matches.length, entry).toBeGreaterThan(0);
+      for (const [path, text] of matches) {
+        expect(text, path).toContain(marker);
+        expect(text, path).not.toContain("always archived in Step 3");
+      }
+    }
+  });
+
   it.each(PLATFORM_IDS)("%s checks for open work before creation", (id) => {
     const files = collectPlatformTemplates(id);
     const guidance = [...files].filter(([name]) =>

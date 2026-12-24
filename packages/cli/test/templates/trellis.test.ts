@@ -354,6 +354,19 @@ describe("trellis template constants", () => {
     }
   });
 
+  it("keeps task boundaries visible from triage through archive", () => {
+    for (const state of ["no_task", "planning", "planning-inline"]) {
+      expect(workflowStateBreadcrumb(state)).toContain("one shared outcome");
+    }
+    for (const state of ["in_progress", "in_progress-inline"]) {
+      expect(workflowStateBreadcrumb(state)).toContain("--no-start");
+    }
+    expect(stepSection("1.1")).toContain("Keep unrelated goals separate");
+    expect(stepSection("1.4")).toContain("unmet prerequisites");
+    expect(stepSection("3.3")).toContain("Spec review:");
+    expect(stepSection("3.5")).toContain("integration acceptance");
+  });
+
   it("workflow.md ships a task_error breadcrumb that repairs the existing task", () => {
     const taskError = workflowStateBreadcrumb("task_error");
     expect(taskError).toContain("Do not create or activate another task");

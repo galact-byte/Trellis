@@ -4,7 +4,7 @@ description: "Trellis Copilot prompt: Finish Work — survey + archive task + re
 
 # Finish Work
 
-Wrap up the current session: archive the active task (and any other completed-but-unarchived tasks the user wants to clean up) and record a journal entry for the archived work. Code commits are NOT done here — those happen in workflow Phase 3.4 before you invoke this prompt.
+Wrap up the current session: archive only verified, authorized tasks and record a journal entry for the archived work. Code commits are NOT done here — those happen in workflow Phase 3.4 before you invoke this prompt.
 
 **Timing**: After Phase 3.4 (Commit changes) — when the working tree is already clean.
 
@@ -22,7 +22,9 @@ This prints:
 - **Git status** — quick visual on what's dirty.
 - **Recent commits** — you'll need their hashes in Step 4 for `--commit`.
 
-If `--mode record` surfaces other completed tasks not tied to the current session, surface them to the user with a one-shot confirmation: "These N tasks look done — archive them too in this round? [y/N]". Default is no; the current active task is always archived in Step 3 regardless.
+For other completed tasks outside the authorized scope, ask once whether to include them (default: no). Do not ask again for explicitly authorized cleanup.
+
+Check each candidate separately against its acceptance criteria, verification evidence and work commits. Require `Spec review:` in `implement.md` or `prd.md` with a spec path or a reason no update is needed. If missing, perform Phase 3.3 first. Leave incomplete tasks open, including the current task. For a parent, verify every planned child archive and integrated outcome; a progress count alone is insufficient. Do not switch tasks for cleanup.
 
 ## Step 2: Sanity check — classify dirty paths
 
@@ -34,7 +36,7 @@ git status --porcelain
 
 Filter out paths under `.trellis/workspace/` and `.trellis/tasks/` — those are managed by `add_session.py` and `task.py archive` auto-commits and will appear dirty as part of this prompt's own work.
 
-For each remaining dirty path, decide whether it belongs to **the current task** or to **other parallel work** (e.g., another terminal window editing the same repo). Heuristics:
+Apply this check per eligible candidate. In this step, “current task” means that candidate, not the session pointer. For each remaining dirty path, decide whether it belongs to **the current task** or to **other parallel work** (e.g., another terminal window editing the same repo). Heuristics:
 
 - Paths referenced in the current task's `prd.md` / `implement.jsonl` / `check.jsonl` → current task
 - Paths in code areas matching the task's stated scope, or that you remember editing this session → current task
@@ -56,9 +58,9 @@ Then route:
 python3 ./.trellis/scripts/task.py archive <task-name>
 ```
 
-At minimum: the current active task (if any). Plus any extra tasks the user confirmed in Step 1. Each archive produces a `chore(task): archive ...` commit via the script's auto-commit.
+Archive only candidates that passed Steps 1–2, children first. After each move, verify the archived record, parent progress in `task.py list`, and `task.py current --source`. Report any outstanding archive commit separately; do not repeat a successful move. Each archive produces a `chore(task): archive ...` commit via the script's auto-commit.
 
-If there is no active task and the user did not confirm any cleanup archives, skip this step.
+If no candidate qualifies, skip this step.
 
 ## Step 4: Record session journal
 

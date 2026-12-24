@@ -31,7 +31,9 @@ Use this skill during Phase 1 planning to turn the user's request into clear req
 
 Use this skill once triage has classified the request as needing a Trellis task (anything beyond a small direct change). Do not ask the user for permission to create the task.
 
-If no task exists yet, create one:
+For larger work check `task.py current --source` and `task.py list`. Reuse a matching open task; otherwise create one without asking. For multiple deliverables, record the split in the PRD: use `--parent <dir>` only for independently verifiable parts of one shared outcome. Keep inseparable work together and unrelated goals separate. Write prerequisites in each dependent task, not in the tree order.
+
+For children and separate follow-ups append `--no-start` and use the returned path; never switch the session to plan a backlog item:
 
 ```bash
 TASK_DIR=$(node .trellis/scripts/python.cjs ./.trellis/scripts/task.py create "<short task title>" --description "<one-line summary>" --slug <slug>)

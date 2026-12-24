@@ -61,7 +61,7 @@ Triggered from /trellis:start when the user describes a development task, especi
 
 ## Step 0: Ensure Task Exists (ALWAYS)
 
-Before any Q&A, ensure a task exists. If none exists, create one immediately.
+Check `task.py current --source` and `task.py list` for a matching task. Create one only if needed. Use `--no-start` for follow-ups and work from the returned path without switching tasks.
 
 * Use a **temporary working title** derived from the user's message.
 * It's OK if the title is imperfect — refine later in PRD.
@@ -450,12 +450,12 @@ Does this look correct? If yes, I'll proceed with implementation.
 
 ### Subtask Decomposition (Complex Tasks)
 
-For complex tasks with multiple independent work items, create subtasks:
+Use children only for independently verifiable parts of one shared outcome. Keep unrelated goals separate and record prerequisites in each dependent task:
 
 ```bash
 # Create child tasks
-CHILD1=$(python3 ./.trellis/scripts/task.py create "Child task 1" --description "First slice of the parent task" --slug child1 --parent "$TASK_DIR")
-CHILD2=$(python3 ./.trellis/scripts/task.py create "Child task 2" --description "Second slice of the parent task" --slug child2 --parent "$TASK_DIR")
+CHILD1=$(python3 ./.trellis/scripts/task.py create "Child task 1" --description "First slice of the parent task" --slug child1 --parent "$TASK_DIR" --no-start)
+CHILD2=$(python3 ./.trellis/scripts/task.py create "Child task 2" --description "Second slice of the parent task" --slug child2 --parent "$TASK_DIR" --no-start)
 
 # Or link existing tasks
 python3 ./.trellis/scripts/task.py add-subtask "$TASK_DIR" "$CHILD_DIR"

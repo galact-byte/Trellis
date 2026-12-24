@@ -10,7 +10,7 @@ Resume work on the current task — pick up at the right phase/step in `.trellis
 {{PYTHON_CMD}} ./.trellis/scripts/get_context.py
 ```
 
-Confirms: current task, git state, recent commits.
+Check `task.py current --source` against the requested outcome. Read that task's remaining acceptance checks and prerequisites, then compare with Git and test evidence. Do not select by list order or `in_progress` alone. If the pointer is absent or stale, resolve the matching task before proceeding. Keep blocked follow-ups inactive; switch only on completion or explicit reprioritization.
 
 ## Step 2: Load the Phase Index
 

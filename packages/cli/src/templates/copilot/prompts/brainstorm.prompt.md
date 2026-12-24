@@ -30,7 +30,9 @@ Use this skill during Phase 1 planning to turn the user's request into clear req
 
 Handle questions and local changes (including tests/docs) directly, outside this skill. Continue approved work within scope without restarting planning.
 
-For larger work use the matching active task. If none is active, check `task.py list`; reuse a matching open task, otherwise create one without asking:
+For larger work check `task.py current --source` and `task.py list`. Reuse a matching open task; otherwise create one without asking. For multiple deliverables, record the split in the PRD: use `--parent <dir>` only for independently verifiable parts of one shared outcome. Keep inseparable work together and unrelated goals separate. Write prerequisites in each dependent task, not in the tree order.
+
+For children and separate follow-ups append `--no-start` and use the returned path; never switch the session to plan a backlog item:
 
 ```bash
 TASK_DIR=$({{PYTHON_CMD}} ./.trellis/scripts/task.py create "<short task title>" --description "<one-line summary>" --slug <slug>)

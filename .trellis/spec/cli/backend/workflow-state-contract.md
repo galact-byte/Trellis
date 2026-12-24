@@ -27,6 +27,10 @@ covers everything **around** it (parsers, writers, lifecycle, reachability).
 
 ---
 
+## Task boundaries
+
+Keep the Phase Index, normal and inline breadcrumbs, and planning, resume and finish entry points aligned. A task tree represents independently accepted parts of one outcome, not execution order or dispatch permission. Verify `--no-start` against the original session pointer. Review acceptance, work commits and the recorded `Spec review:` for each archive candidate, not just the active task. A parent needs integration evidence even when the child count is complete. These are workflow checks, not guarantees enforced by `task.py archive`.
+
 ## Marker syntax
 
 Each breadcrumb body lives in a managed block of `.trellis/workflow.md`:
