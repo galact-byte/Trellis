@@ -96,6 +96,11 @@ jobs:
       - name: Build (core then cli)
         run: pnpm build
 
+      - name: Setup Python for integration tests (Kimi requires tomllib)
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
       - name: Test (core + cli)
         run: pnpm test
 

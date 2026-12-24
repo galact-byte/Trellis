@@ -37,7 +37,7 @@ function findDsh(): { version: string; entry: string } | undefined {
     if (!fs.existsSync(shim)) continue;
     const root = win
       ? path.join(dir, "node_modules/@deepseek-ai/dsh")
-      : path.resolve(path.dirname(fs.realpathSync(shim)), "../..");
+      : path.resolve(path.dirname(fs.realpathSync(shim)), "..");
     const version = packageVersion(root, "@deepseek-ai/dsh");
     const entry = path.join(root, "lib/bin.js");
     if (version && fs.existsSync(entry)) return { version, entry };
