@@ -1449,6 +1449,18 @@ describe("piListSessions / piExtractDialogue", () => {
 
 const SQLITE_PY = findPythonForSqlite();
 
+it.skipIf(!SQLITE_PY)("reuses the verified SQLite launcher across fixture builds", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const child = require("node:child_process") as typeof import("node:child_process");
+  const calls = vi.spyOn(child, "execFileSync");
+  try {
+    expect(findPythonForSqlite()).toEqual(SQLITE_PY);
+    expect(calls).not.toHaveBeenCalled();
+  } finally {
+    calls.mockRestore();
+  }
+});
+
 /** Run a python program from a temp file (avoids `-c` quoting limits). */
 function runPython(script: string): void {
   runPythonScript(fakeHome, SQLITE_PY, script);

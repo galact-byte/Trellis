@@ -11,7 +11,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { discoverDocs } from "../../src/mem/docs.js";
+import { allowedDocPath, discoverDocs, readDocText } from "../../src/mem/docs.js";
 import { excerptAround, queryTerms } from "../../src/mem/lexical.js";
 import {
   parseDocLineage,
@@ -835,6 +835,25 @@ describe("discoverDocs", () => {
     fs.mkdirSync(deep, { recursive: true });
     fs.renameSync(attachments, path.join(deep, "attachments"));
     check();
+  });
+
+  it("rechecks a Unicode document after its directory becomes an external junction", () => {
+    const base = fs.realpathSync(root);
+    const dir = path.join(base, "知识 库");
+    const file = path.join(dir, "记录.md");
+    write("知识 库/记录.md", "inside");
+    expect(allowedDocPath(base, file)).toBe(file);
+    expect(readDocText(base, file, [])).toBe("inside");
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-doc-outside-"));
+    try {
+      fs.renameSync(dir, path.join(base, "old"));
+      fs.writeFileSync(path.join(outside, "记录.md"), "outside");
+      fs.symlinkSync(outside, dir, process.platform === "win32" ? "junction" : "dir");
+      expect(allowedDocPath(base, file)).toBeUndefined();
+      expect(readDocText(base, file, [])).toBeUndefined();
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it("caps large knowledge collections and reports the scan as incomplete", () => {

@@ -6,8 +6,11 @@
 import * as nodeFs from "node:fs";
 import * as nodePath from "node:path";
 
-/** Detect a python launcher with the sqlite3 stdlib module. */
+let verifiedLauncher: string | undefined;
+
+/** Reuse successful probes only; a missing interpreter can become available later. */
 export function findPythonForSqlite(): string[] | null {
+  if (verifiedLauncher) return [verifiedLauncher];
   const { execFileSync } =
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("node:child_process") as typeof import("node:child_process");
@@ -16,6 +19,7 @@ export function findPythonForSqlite(): string[] | null {
   for (const cmd of candidates) {
     try {
       execFileSync(cmd, ["-c", "import sqlite3"], { stdio: "ignore" });
+      verifiedLauncher = cmd;
       return [cmd];
     } catch {
       /* next */

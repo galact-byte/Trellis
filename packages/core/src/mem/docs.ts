@@ -186,7 +186,8 @@ function relPosix(root: string, abs: string): string {
 export function allowedDocPath(root: string, abs: string): string | undefined {
   let real: string;
   try {
-    real = fs.realpathSync(abs);
+    // Resolve afresh on every read, without walking each Windows path component in JS.
+    real = process.platform === "win32" ? fs.realpathSync.native(abs) : fs.realpathSync(abs);
   } catch {
     return undefined;
   }
