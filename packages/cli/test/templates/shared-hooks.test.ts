@@ -80,14 +80,25 @@ describe("shared-hooks capability table", () => {
       .sort();
 
     expect(providers).toEqual([
+      "antigravity",
       "claude",
       "codebuddy",
       "codex",
+      "copilot",
+      "cursor",
+      "devin",
       "droid",
+      "dsh",
       "gemini",
+      "kilo",
+      "kimi",
+      "kiro",
+      "omp",
       "opencode",
       "pi",
       "qoder",
+      "trae",
+      "zcode",
     ]);
   });
 
@@ -169,6 +180,7 @@ describe("shared-hooks capability table", () => {
     // the same trio as other agent-capable push-based platforms.
     expect([...SHARED_HOOKS_BY_PLATFORM.kiro].sort()).toEqual(
       [
+        "inject-spec-context.py",
         "inject-subagent-context.py",
         "inject-workflow-state.py",
         "session-start.py",
@@ -183,6 +195,7 @@ describe("shared-hooks capability table", () => {
     // so the PreToolUse Bash ticket is its only route to session identity.
     expect([...SHARED_HOOKS_BY_PLATFORM.zcode].sort()).toEqual(
       [
+        "inject-spec-context.py",
         "inject-shell-session-context.py",
         "inject-subagent-context.py",
         "inject-workflow-state.py",

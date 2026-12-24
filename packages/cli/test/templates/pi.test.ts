@@ -80,6 +80,7 @@ interface PiExtensionInternals {
   cmdHasTrellisCtx: (cmd: string) => boolean;
   shellQuote: (v: string) => string;
   trellisExtension: (pi: {
+    sendMessage?: (message: unknown) => void;
     registerTool?: (tool: unknown) => void;
     registerShortcut?: (key: string, opts: unknown) => void;
     getThinkingLevel?: () => string;
@@ -2360,13 +2361,14 @@ describe("pi path-scoped spec injection", () => {
     return root;
   }
 
-  function startSpecExtension(root: string) {
+  function startSpecExtension(root: string, sendMessage = vi.fn()) {
     const { trellisExtension } = loadExtensionInternals(root);
     const handlers = new Map<
       string,
       (event: unknown, ctx?: unknown) => unknown
     >();
     trellisExtension({
+      sendMessage,
       registerTool: vi.fn(),
       registerShortcut: vi.fn(),
       on(event, handler) {
@@ -2396,7 +2398,8 @@ describe("pi path-scoped spec injection", () => {
   it("blocks the first edit with governing specs, allows the retry, and resets after compaction", () => {
     const root = setupPiSpecFixture();
     try {
-      const { handlers, ctx } = startSpecExtension(root);
+      const send = vi.fn();
+      const { handlers, ctx } = startSpecExtension(root, send);
       const toolCall = handlers.get("tool_call");
       const editEvent = () => ({
         toolName: "edit",
@@ -2407,7 +2410,11 @@ describe("pi path-scoped spec injection", () => {
         | { block?: boolean; reason?: string }
         | undefined;
       expect(first?.block).toBe(true);
-      expect(first?.reason).toContain("PI_SPEC_RULE");
+      expect(first?.reason).not.toContain("PI_SPEC_RULE");
+      expect(send.mock.calls[0]?.[0]).toMatchObject({
+        display: false,
+        content: expect.stringContaining("PI_SPEC_RULE"),
+      });
       expect(first?.reason).toContain("retry");
 
       expect(toolCall?.(editEvent(), ctx)).toBeUndefined();
@@ -2422,6 +2429,8 @@ describe("pi path-scoped spec injection", () => {
         ctx,
       ) as { block?: boolean; reason?: string } | undefined;
       expect(afterCompact?.block).toBe(true);
+      expect(afterCompact?.reason).not.toContain("<spec-context");
+      expect(send).toHaveBeenCalledTimes(2);
 
       const events = hookEvents(root);
       expect(events[0]).toMatchObject({
@@ -2437,6 +2446,33 @@ describe("pi path-scoped spec injection", () => {
         session_id: "pi-spec-session",
       });
       expect(events[3]).toMatchObject({ tool_name: "Write" });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("delivers specs after a successful read without blocking the next edit", () => {
+    const root = setupPiSpecFixture();
+    try {
+      const send = vi.fn();
+      const { handlers, ctx } = startSpecExtension(root, send);
+      const read = { toolName: "read", input: { path: "src/demo.ts" } };
+      const result = handlers.get("tool_result");
+      result?.({ ...read, isError: true }, ctx);
+      expect(hookEvents(root)).toEqual([]);
+      expect(result?.(read, ctx)).toBeUndefined();
+      expect(hookEvents(root)[0]).toMatchObject({
+        hook_event_name: "PostToolUse",
+        tool_name: "Read",
+      });
+      expect(send.mock.calls[0]?.[0]).toMatchObject({
+        display: false,
+        content: expect.stringContaining("PI_SPEC_RULE"),
+      });
+      expect(
+        handlers.get("tool_call")?.({ ...read, toolName: "edit" }, ctx),
+      ).toBeUndefined();
+      expect(send).toHaveBeenCalledTimes(1);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

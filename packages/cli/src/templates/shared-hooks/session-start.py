@@ -908,6 +908,9 @@ def main():
     else:
         return
     trellis_dir = project_dir / ".trellis"
+    # The user-level .trellis directory may contain only spec injection state.
+    if not (trellis_dir / "scripts" / "common" / "active_task.py").is_file():
+        return
     context_key = _resolve_context_key(trellis_dir, hook_input)
     _persist_context_key_for_bash(context_key)
 

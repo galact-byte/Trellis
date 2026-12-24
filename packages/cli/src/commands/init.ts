@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import chalk from "chalk";
+import { offerSpecHooks } from "./spec-hooks.js";
+import { offerDshBridge } from "./dsh-bridge.js";
 import figlet from "figlet";
 import inquirer from "inquirer";
 import { createWorkflowStructure } from "../configurators/workflow.js";
@@ -819,6 +821,19 @@ async function handleReinit(
             await configurePlatform(platformId, cwd, {
               withStatusline: options.withStatusline,
             });
+            if (
+              platformId === "kimi" ||
+              (platformId === "grok" && !platformsToAdd.includes("cursor"))
+            ) {
+              await offerSpecHooks(
+                platformId,
+                !options.yes && !!process.stdin.isTTY,
+                cwd,
+              );
+            }
+            if (platformId === "dsh") {
+              await offerDshBridge(!options.yes && !!process.stdin.isTTY);
+            }
             if (platformId === "claude-code" && options.withStatusline) {
               console.log(
                 chalk.gray(
@@ -2000,6 +2015,13 @@ export async function init(options: InitOptions): Promise<void> {
         await configurePlatform(platformId, cwd, {
           withStatusline: options.withStatusline,
         });
+        if (
+          platformId === "kimi" ||
+          (platformId === "grok" && !tools.includes("cursor"))
+        ) {
+          await offerSpecHooks(platformId, interactive, cwd);
+        }
+        if (platformId === "dsh") await offerDshBridge(interactive);
         if (platformId === "claude-code" && options.withStatusline) {
           console.log(
             chalk.gray("   ↳ Trellis statusLine installed (--with-statusline)"),

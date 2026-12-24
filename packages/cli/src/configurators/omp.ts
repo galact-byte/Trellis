@@ -1,5 +1,6 @@
 import { AI_TOOLS } from "../types/ai-tools.js";
 import {
+  collectSharedHooks,
   collectSkillTemplates,
   replacePythonCommandLiterals,
   resolveCommands,
@@ -46,5 +47,11 @@ export function collectOmpTemplates(): Map<string, string> {
     replacePythonCommandLiterals(getExtensionTemplate()),
   );
 
+  for (const [file, content] of collectSharedHooks(
+    ".omp/extensions/trellis/hooks",
+    "omp",
+  )) {
+    files.set(file, content);
+  }
   return files;
 }

@@ -779,6 +779,8 @@ describe("init() integration", () => {
     ).toBe(true);
     expect(fs.existsSync(path.join(tmpDir, ".dsh", "DSH.md"))).toBe(true);
 
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("@deepseek-ai/dsh-hooks-claude-code"));
+    expect(fs.existsSync(path.join(tmpDir, ".dsh", "profiles"))).toBe(false);
     // dsh has no project-level hooks/settings surface.
     expect(fs.existsSync(path.join(tmpDir, ".dsh", "hooks"))).toBe(false);
     expect(fs.existsSync(path.join(tmpDir, ".dsh", "settings.json"))).toBe(

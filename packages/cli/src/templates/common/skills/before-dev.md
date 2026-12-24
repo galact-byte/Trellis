@@ -1,6 +1,12 @@
 Read the relevant development guidelines before editing, including local fixes without a task. Skip task-only steps if no task is active.
 
-For each new target path, check which guidelines are already in context. If automatic injection is absent or incomplete, match the repository-relative path against `paths:` in `.trellis/spec/` and read matching guidelines alongside the indexes below. Skip `status: superseded` and follow `superseded_by` to the current rule. Report missing or conflicting rules rather than assuming compliance.
+For each new target path, check which guidelines are already in context. If automatic injection is absent or incomplete, run this from the project root before editing, substituting the actual file path:
+
+```bash
+{{PYTHON_CMD}} ./.trellis/scripts/get_context.py --mode spec --file "<repo-relative-path>"
+```
+
+The command lists matches, not their contents. Read missing or truncated guidelines alongside the indexes below. Reuse unchanged guidelines already in context. If the command is unavailable, match the path against `paths:` in `.trellis/spec/` manually. Skip `status: superseded` and follow `superseded_by` to the current rule. Report missing or conflicting rules rather than assuming compliance.
 
 Before delegating, check `dispatch_mode` in `.trellis/config.yaml` and the active workflow's release rules. Stay in the main session when inline, refused or uncertain, even if the host exposes a delegation tool.
 

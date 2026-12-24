@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, statSync, readSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, fstatSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, statSync, readSync } from "node:fs";
 import { join, dirname, basename, isAbsolute, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -278,7 +278,7 @@ function buildSessionContext(projectRoot: string, contextKey: string | null): st
    if (!existsSync(script)) return "";
 
    try {
-      const result = spawnSync("python3", [script], {
+      const result = spawnSync('node', [join(projectRoot, '.trellis/scripts/python.cjs'), script], {
          cwd: projectRoot,
          encoding: "utf-8",
          env: contextKey
@@ -793,6 +793,25 @@ function shouldSkipWorkflowState(
 const SESSION_OVERVIEW_TEXT =
    "Trellis workflow system active. Use skills and agents as directed by the workflow state.";
 
+function selectedWorkflow(root: string, taskDir: string | null): string {
+   const dir = join(root, ".trellis");
+   const read = (path: string): string => {
+      try { return readFileSync(path, "utf-8"); } catch { return ""; }
+   };
+   let pinned: unknown;
+   if (taskDir) {
+      try { pinned = JSON.parse(read(join(taskDir, "task.json"))).workflow; } catch { }
+   }
+   const personal = read(join(dir, ".developer")).match(/^workflow=(.*)$/m)?.[1].trim();
+   const team = read(join(dir, "config.yaml")).match(/^default_workflow:\s*(['"]?)([A-Za-z0-9_-]+)\1\s*(?:#.*)?$/m)?.[2];
+   for (const id of [pinned, personal, team]) {
+      if (typeof id !== "string" || !/^[A-Za-z0-9_-]+$/.test(id)) continue;
+      const variant = join(dir, "workflows", `${id}.md`);
+      if (existsSync(variant)) return variant;
+   }
+   return join(dir, "workflow.md");
+}
+
 class TurnContextCache {
    private key: string | null = null;
    private timestamp = 0;
@@ -818,9 +837,9 @@ class TurnContextCache {
          return { workflowMsg: this.workflowMsg };
       }
 
-      const { status } = resolveActiveTaskStatus(projectRoot, contextKey);
+      const { status, taskDir } = resolveActiveTaskStatus(projectRoot, contextKey);
 
-      const workflowPath = join(projectRoot, ".trellis", "workflow.md");
+      const workflowPath = selectedWorkflow(projectRoot, taskDir);
       let workflowMd = "";
       try { workflowMd = readFileSync(workflowPath, "utf-8"); } catch { }
 
@@ -884,6 +903,105 @@ function detectAgentType(): AgentType {
    return null;
 }
 
+// ---------------------------------------------------------------------------
+// Sub-agent release gate
+// ---------------------------------------------------------------------------
+
+// The host task tool stays registered, so the decision is made on each call:
+// a Trellis sub-agent runs only for a check on a task that has design.md, a
+// batch of two or more independent tasks, or an explicit request in the
+// user's latest message. Non-Trellis agents are left to the host.
+const SUBAGENT_REQUEST_RE =
+   /(?:^|请|帮我|需要|这次|可以|把\s*check\s*|[，。；！\n])\s*(?:使用|用|派发|派给|派|让|开|启动|调用|交给)\s*(?:一个|多个|两个)?\s*(?:子代理|子智能体|sub-?agents?|trellis_subagent|trellis-(?:implement|check|research))|(?:^|请|帮我|需要|这次)\s*并行(?:处理|执行|完成|跑|检查)|(?:^|[.!;\n]|\bplease)\s*(?:use|dispatch|spawn|delegate to)\s+(?:(?:a|an|the|two)\s+)?sub-?agents?\b/i;
+const REVIEW_REQUEST_RE = /(?:^|请|帮我|需要|这次)\s*(?:安排|进行)?(?:一次)?\s*独立(?:审查|检查|审核|复核)|(?:^|[.!;\n]|\bplease)\s*(?:review independently|(?:(?:do|perform|request) an? )?independent review)\b/i;
+const SUBAGENT_REFUSAL_RE =
+   /(?:子代理|子智能体|独立(?:审查|检查|审核|复核)|并行|sub-?agents?|independent review)[^。！？.!?\n]{0,60}[?？]|(?:子代理|子智能体|独立审查|并行)\s*(?:不要|不用|禁止|别|[?？])|(?:不要|别|不用|不使用|不允许|不派|没让|没有让|又在|不需要|无需|不必|禁止|不许|不准|为什么|怎么|为何)[^。！？\n]{0,24}(?:子代理|子智能体|sub-?agents?|trellis[_-]|并行|独立(?:审查|检查|审核|复核))|(?:子代理|子智能体|sub-?agents?)\s*(?:有什么|是什么|有何|干什么)|\b(?:do not|did not|didn['’]?t|don['’]?t|never|no|without|why)\b[^.\n]{0,40}\b(?:sub-?agents?|parallel|independent(?:ly)?)\b/i;
+const SUBAGENT_NOT_RELEASED =
+   "Trellis did not release a sub-agent for this call. Sub-agents are released only for: " +
+   "(1) one automatic trellis-check on an in_progress task with design.md, " +
+   "(2) a batch of two or more independent tasks, " +
+   "(3) an explicit request in the user's latest message.\n\n" +
+   "Do this work in the main session instead. For a check, review the changes yourself " +
+   "and label the result 「自检」 (self-check).";
+
+function userRequestsSubagent(text?: string): boolean {
+   if (!text) return false;
+   return SUBAGENT_REQUEST_RE.test(text) && !SUBAGENT_REFUSAL_RE.test(text);
+}
+
+function trellisAgentName(agent: unknown): string | null {
+   if (typeof agent !== "string") return null;
+   const name = agent.trim();
+   const full = name.startsWith("trellis-") ? name : `trellis-${name}`;
+   return TRELLIS_AGENTS.has(full) ? full : null;
+}
+
+function taskToolAgents(input: unknown): unknown[] {
+   if (!input || typeof input !== "object") return [];
+   const params = input as { agent?: unknown; tasks?: unknown };
+   if (Array.isArray(params.tasks))
+      return params.tasks.map((t) => (t && typeof t === "object" ? (t as { agent?: unknown }).agent : undefined));
+   return [params.agent];
+}
+
+function isInlineDispatch(root: string): boolean {
+   const file = join(root, ".trellis", "config.yaml");
+   if (!existsSync(file)) return false;
+   try {
+      const line = readFileSync(file, "utf8").split(/\r?\n/).find((s) => /^dispatch_mode\s*:/.test(s));
+      if (!line) return false;
+      const value = unquoteYaml(stripInlineComment(line.slice(line.indexOf(":") + 1)).trim()).trim().toLowerCase();
+      return value !== "auto" && value !== "sub-agent";
+   } catch {
+      return true;
+   }
+}
+
+// Atomic across OMP, Pi and Claude processes sharing this task.
+function claimDesignCheck(root: string, dir: string): boolean {
+   try {
+      if (!statSync(join(dir, "design.md")).isFile()) return false;
+      const id = hashValue(relative(root, dir).replace(/\\/g, "/"));
+      mkdirSync(join(root, ".trellis", ".runtime", `design-check-${id}`));
+      return true;
+   } catch {
+      return false;
+   }
+}
+
+function subagentBlockReason(
+   projectRoot: string,
+   contextKey: string | null,
+   input: unknown,
+   lastPrompt?: string,
+): string | null {
+   const agents = taskToolAgents(input).map(trellisAgentName);
+   if (!agents.length) return SUBAGENT_NOT_RELEASED;
+   if (isInlineDispatch(projectRoot) || SUBAGENT_REFUSAL_RE.test(lastPrompt ?? "")) return SUBAGENT_NOT_RELEASED;
+   if (agents.length >= 2) {
+      if (agents.length > 3) {
+         const match = lastPrompt?.normalize("NFKC").match(/(?:请|使用|启动|派发|用|开|\b(?:use|launch|spawn)\s+)[ \t]*([1-9]\d*|[四五六])\s*(?:个\s*子代理|sub-?agents?\b)/i);
+         if (!match || (Number(match[1]) || "四五六".indexOf(match[1]) + 4) !== agents.length) return SUBAGENT_NOT_RELEASED;
+      }
+      const { tasks } = input as { tasks: { task?: unknown }[] };
+      const labels = tasks.map((t) => typeof t?.task === "string" ? t.task.normalize("NFKC").replace(/^\s*(?:任务|task\s*)[一二三四五六七八九十\d]+\s*:\s*/i, "").replace(/[。.!！?？,，;；\s]+$/u, "").trim().replace(/\s+/g, " ") : "");
+      if (labels.some(s => !s || /(?:根据|依赖|等|基于|接着|使用).{0,12}(?:上[一个步项]|前一|第[一二\d]+[步项]|任务\s*[A-Z\d])|\b(?:previous|preceding) (?:task|step|result|output)\b/i.test(s))) return SUBAGENT_NOT_RELEASED;
+      return new Set(labels).size === tasks.length ? null : SUBAGENT_NOT_RELEASED;
+   }
+   if (userRequestsSubagent(lastPrompt) && (agents[0] === "trellis-check" || SUBAGENT_REQUEST_RE.test(lastPrompt ?? ""))) return null;
+   if (agents[0] === "trellis-check") {
+      if (REVIEW_REQUEST_RE.test(lastPrompt ?? "")) return null;
+      const { taskDir, status } = resolveActiveTaskStatus(projectRoot, contextKey);
+      const args = input as { task?: unknown; tasks?: { task?: unknown }[] };
+      const text = args.tasks?.[0]?.task ?? args.task;
+      const [active, phase] = typeof text === "string" ? text.split(/\r?\n/, 2) : [];
+      if (taskDir && status === "in_progress" && phase === "Final trellis-check" &&
+         active === `Active task: ${relative(projectRoot, taskDir).split("\\").join("/")}` &&
+         claimDesignCheck(projectRoot, taskDir)) return null;
+   }
+   return SUBAGENT_NOT_RELEASED;
+}
+
 interface TaskContextCache {
    projectRoot: string;
    taskDir: string;
@@ -907,6 +1025,9 @@ export default function(pi: ExtensionAPI): void {
    // compaction has occurred since last injection.
    let lastCompactionTs = 0;
    let lastInjectionTs = 0;
+   let lateTask: { key: string; index: number; timestamp: number } | undefined;
+   // Latest user input per context key, read by the sub-agent release gate.
+   const lastUserPrompt = new Map<string, string>();
 
    const rememberContextKey = (ctx?: { sessionManager?: { getSessionId?: () => string | undefined; getSessionFile?: () => string | undefined } }): string | null => {
       const key = deriveContextKey(ctx);
@@ -925,6 +1046,7 @@ export default function(pi: ExtensionAPI): void {
    };
 
    pi.on("session_start", async (_event, ctx) => {
+      lateTask = undefined;
       projectRoot = findProjectRoot(ctx.cwd);
       const contextKey = rememberContextKey(ctx);
 
@@ -970,8 +1092,35 @@ export default function(pi: ExtensionAPI): void {
       }
    });
 
-   pi.on("session_before_compact", async () => {
+   async function specContext(root: string, key: string | null, event: Record<string, unknown>) {
+      const script = join(root, ".omp/extensions/trellis/hooks/inject-spec-context.py");
+      if (!key || !existsSync(script)) return;
+      const result = spawnSync("node", [join(root, ".trellis/scripts/python.cjs"), script], {
+         cwd: root, encoding: "utf8", timeout: 10000, windowsHide: true,
+         input: JSON.stringify({ cwd: root, session_id: key, ...event }),
+         env: { ...process.env, TRELLIS_CONTEXT_ID: key },
+      });
+      if (result.status !== 0 || !result.stdout.trim()) return;
+      try {
+         const out = JSON.parse(result.stdout).hookSpecificOutput;
+         const read = event.tool_name === "Read";
+         if ((read || out?.permissionDecision === "deny") && typeof out?.additionalContext === "string" && out.additionalContext.trim()) {
+            try {
+               await pi.sendMessage({ customType: "trellis-spec-context", content: out.additionalContext, display: false });
+               if (read) return;
+               return { block: true, reason: "Apply the supplied project rules, then retry." };
+            } catch {
+               return { block: true, reason: "Read the matching .trellis/spec rules for this path, then retry." };
+            }
+         }
+      } catch { /* A malformed hook response must not block edits. */ }
+   }
+
+   pi.on("session_before_compact", async (_event, ctx) => {
+      const root = projectRoot ?? findProjectRoot(ctx?.cwd ?? process.cwd());
+      if (root) await specContext(root, rememberContextKey(ctx), { hook_event_name: "SessionStart", source: "compact" });
       lastCompactionTs = Date.now();
+      lateTask = undefined;
    });
 
    pi.on("before_agent_start", async (_event, ctx) => {
@@ -1015,6 +1164,7 @@ export default function(pi: ExtensionAPI): void {
          : "";
       const taskContextChanged = existingTaskContext !== currentTaskContext || taskContextIndexes.length > 1;
       let projectedMessages = messages;
+      if (!currentTaskContext || taskContextIndexes.length) lateTask = undefined;
       if (taskContextChanged) {
          const replacement = currentTaskContext
             ? { role: "custom" as const, customType: "trellis-task-context", content: currentTaskContext, display: false, timestamp: Date.now() }
@@ -1026,7 +1176,15 @@ export default function(pi: ExtensionAPI): void {
             replaced = true;
             return [replacement];
          });
-         if (replacement && !replaced) projectedMessages.push(replacement);
+         if (replacement && !replaced) {
+            // Project late-bound context at a stable boundary as history grows (#595).
+            const key = JSON.stringify([contextKey, taskDir]);
+            if (lateTask?.key !== key || lateTask.index > projectedMessages.length) {
+               lateTask = { key, index: projectedMessages.length, timestamp: replacement.timestamp };
+            }
+            replacement.timestamp = lateTask.timestamp;
+            projectedMessages.splice(lateTask.index, 0, replacement);
+         }
       }
 
       // Resolve the turn state before the fast path: a skip turn must still
@@ -1074,7 +1232,34 @@ export default function(pi: ExtensionAPI): void {
    // OMP passes Bash event.input through to the tool execution parameters, so
    // inject the session key through the shell-agnostic env field. An explicit
    // per-call value wins over the derived key.
+   pi.on("tool_result", async (event, ctx) => {
+      if (event.toolName !== "read" || event.isError || !pi.sendMessage) return;
+      const file = event.input?.path;
+      if (typeof file !== "string" || !file.trim()) return;
+      const root = projectRoot ?? findProjectRoot(ctx?.cwd ?? process.cwd());
+      if (root) await specContext(root, rememberContextKey(ctx), {
+         hook_event_name: "PostToolUse", tool_name: "Read", tool_input: { file_path: file },
+      });
+   });
+
    pi.on("tool_call", (event, ctx) => {
+      if (event.toolName === "edit" || event.toolName === "write") {
+         const file = (event.input as { path?: unknown })?.path;
+         if (typeof file !== "string" || !file.trim()) return;
+         const root = projectRoot ?? findProjectRoot(ctx?.cwd ?? process.cwd());
+         if (root) return specContext(root, rememberContextKey(ctx), {
+            hook_event_name: "PreToolUse", tool_name: event.toolName === "edit" ? "Edit" : "Write",
+            tool_input: { file_path: file },
+         });
+         return;
+      }
+      if (event.toolName === "task" && !isSubAgent) {
+         const root = projectRoot ?? findProjectRoot((ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd());
+         if (!root) return;
+         const key = rememberContextKey(ctx);
+         const reason = subagentBlockReason(root, key, event.input, lastUserPrompt.get(key ?? "default"));
+         return reason ? { block: true, reason } : undefined;
+      }
       if (event.toolName !== "bash") return;
       const contextKey = rememberContextKey(ctx);
       if (!contextKey) return;
@@ -1086,6 +1271,8 @@ export default function(pi: ExtensionAPI): void {
    });
 
    pi.on("input", async (event, ctx) => {
+      if (typeof event.text === "string")
+         lastUserPrompt.set(rememberContextKey(ctx) ?? "default", event.text);
       if (!projectRoot) {
          projectRoot = findProjectRoot(ctx.cwd);
       }

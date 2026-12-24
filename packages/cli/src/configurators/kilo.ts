@@ -1,5 +1,8 @@
 import { AI_TOOLS } from "../types/ai-tools.js";
-import { collectBothTemplates } from "./shared.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { getOpenCodeTemplatePath } from "../templates/extract.js";
+import { collectBothTemplates, collectSharedHooks } from "./shared.js";
 
 /**
  * The Kilo CLI file set — written at init and diffed by `trellis update`.
@@ -7,9 +10,27 @@ import { collectBothTemplates } from "./shared.js";
  * - skills/trellis-{name}/SKILL.md — auto-triggered skills from `common/skills/`
  */
 export function collectKiloTemplates(): Map<string, string> {
-  return collectBothTemplates(
+  const files = collectBothTemplates(
     AI_TOOLS.kilo.templateContext,
     (n) => `.kilocode/workflows/${n}.md`,
     ".kilocode/skills",
   );
+  for (const [file, content] of collectSharedHooks(".kilocode/hooks", "kilo")) {
+    files.set(file, content);
+  }
+  files.set(
+    ".kilocode/lib/spec-context.js",
+    readFileSync(
+      join(getOpenCodeTemplatePath(), "lib/spec-context.js"),
+      "utf8",
+    ),
+  );
+  files.set(
+    ".kilocode/plugin/trellis-spec.js",
+    `import { specPlugin } from "../lib/spec-context.js";
+
+export default { id: "trellis-spec", server: specPlugin(".kilocode") };
+`,
+  );
+  return files;
 }

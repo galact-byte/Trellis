@@ -1,8 +1,8 @@
 /**
  * Kimi Code configurator.
  *
- * Kimi Code is a class-2 pull-based platform (agentCapable, no hooks, no
- * project-level settings/extensions). Two output paths:
+ * Kimi Code is a class-2 pull-based platform (agentCapable, no automatic
+ * hook registration). Default output paths:
  * - `.agents/skills/` — workflow + bundled skills, written via the NEUTRAL
  *   resolver so the files stay byte-identical to Codex/Gemini/Pi writes into
  *   the same shared root (Kimi discovers `.agents/skills/` natively).
@@ -15,7 +15,7 @@
  *   custom sub-agent definitions (Claude Code-compatible frontmatter), so
  *   the main session can dispatch `trellis-<name>` sub-agents directly.
  *
- * Trellis does not generate project-local Kimi settings or hooks.
+ * `.kimi-code/trellis/` contains an opt-in script and registration example.
  * Project-local Kimi settings go in `.kimi-code/local.toml`; hooks are
  * configured in `$KIMI_CODE_HOME/config.toml`.
  */
@@ -23,6 +23,7 @@
 import { AI_TOOLS } from "../types/ai-tools.js";
 import { getAllAgents } from "../templates/kimi/index.js";
 import {
+  collectSharedHooks,
   applyPullBasedPreludeMarkdown,
   collectSkillTemplates,
   resolveAllAsSkills,
@@ -62,7 +63,7 @@ function resolveKimiAgentSkills(): AgentContent[] {
  */
 export function collectKimiTemplates(): Map<string, string> {
   const ctx = AI_TOOLS.kimi.templateContext;
-  const files = new Map<string, string>();
+  const files = collectSharedHooks(".kimi-code/trellis", "kimi");
 
   // 1. Workflow + bundled skills → shared `.agents/skills/` (neutral
   //    rendering, byte-identical to Codex/Gemini/Pi writes).
@@ -91,5 +92,16 @@ export function collectKimiTemplates(): Map<string, string> {
     files.set(`.kimi-code/agents/${agent.name}.md`, agent.content);
   }
 
+  files.set(
+    ".kimi-code/trellis/hooks.toml.example",
+    `# Optional: replace both /absolute/project paths with the trusted project root
+# (use forward slashes), then append this block to ~/.kimi/config.toml.
+# Restart Kimi. Remove the block before moving or uninstalling the project.
+[[hooks]]
+event = "PostToolUse"
+matcher = "^(ReadFile|WriteFile|StrReplaceFile)$"
+command = 'node "/absolute/project/.trellis/scripts/python.cjs" "/absolute/project/.kimi-code/trellis/inject-spec-context.py"'
+`,
+  );
   return files;
 }

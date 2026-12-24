@@ -59,6 +59,18 @@ describe("zcode getHooksConfig", () => {
       };
     };
 
+    expect(cfg.hooks.events.PostToolUse).toContainEqual(
+      expect.objectContaining({
+        matcher: "Read|Edit|Write|MultiEdit",
+        hooks: [
+          expect.objectContaining({
+            command: expect.stringContaining(
+              "${ZCODE_PROJECT_DIR}/.zcode/hooks/inject-spec-context.py",
+            ),
+          }),
+        ],
+      }),
+    );
     const commands = Object.values(cfg.hooks.events).flatMap((entries) =>
       entries.flatMap((entry) => entry.hooks.map((hook) => hook.command)),
     );

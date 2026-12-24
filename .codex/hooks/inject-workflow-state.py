@@ -475,8 +475,8 @@ def main() -> int:
     cwd = Path(cwd_str)
 
     root = find_trellis_root(cwd)
-    if root is None:
-        return 0  # not a Trellis project
+    if root is None or not (root / ".trellis/scripts/common/active_task.py").is_file():
+        return 0  # A user-level .trellis state directory is not a project.
 
     config = _read_trellis_config(root)
     if prompt_has_skip_keyword(data.get("prompt", ""), _resolve_skip_keyword(config)):

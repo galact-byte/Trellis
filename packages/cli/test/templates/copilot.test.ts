@@ -73,6 +73,7 @@ describe("copilot getHooksConfig", () => {
 		expect(Object.keys(parsed.hooks ?? {})).toEqual([
 			"SessionStart",
 			"preToolUse",
+			"postToolUse",
 			"userPromptSubmitted",
 		]);
 		expect(parsed.hooks?.SessionStart?.[0]?.type).toBe("command");

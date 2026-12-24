@@ -1,5 +1,9 @@
 import { AI_TOOLS } from "../types/ai-tools.js";
-import { collectBothTemplates } from "./shared.js";
+import {
+  collectBothTemplates,
+  collectSharedHooks,
+  resolveProjectHooks,
+} from "./shared.js";
 
 /**
  * The Devin (formerly Windsurf) file set — written at init and diffed by
@@ -8,9 +12,23 @@ import { collectBothTemplates } from "./shared.js";
  * - skills/trellis-{name}/SKILL.md — auto-triggered skills from `common/skills/`
  */
 export function collectDevinTemplates(): Map<string, string> {
-  return collectBothTemplates(
+  const files = collectBothTemplates(
     AI_TOOLS.devin.templateContext,
     (n) => `.devin/workflows/trellis-${n}.md`,
     ".devin/skills",
   );
+  for (const [file, content] of collectSharedHooks(".devin/hooks", "devin")) {
+    files.set(file, content);
+  }
+  const command = "{{PYTHON_CMD}} .devin/hooks/inject-spec-context.py";
+  const config = {
+    PostToolUse: [
+      { matcher: "^(read|edit|write)$", hooks: [{ type: "command", command }] },
+    ],
+  };
+  files.set(
+    ".devin/hooks.v1.json",
+    resolveProjectHooks(JSON.stringify(config, null, 2) + "\n"),
+  );
+  return files;
 }

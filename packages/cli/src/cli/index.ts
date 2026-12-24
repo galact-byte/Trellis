@@ -459,6 +459,17 @@ workflowCommand
   );
 
 program
+  .command("spec-hooks <platform> <action>")
+  .description(
+    "Manage optional spec hooks: grok (shared with Cursor) or kimi (user config); enable, disable, status",
+  )
+  .action(async (platform: string, action: string) => {
+    const { specHooks } = await import("../commands/spec-hooks.js");
+    const registered = specHooks(platform, action);
+    console.log(`${platform}: ${registered ? "registered" : "not registered"}`);
+  });
+
+program
   .command("platforms")
   .description(
     "Show which AI platforms are configured (active) in the current project",

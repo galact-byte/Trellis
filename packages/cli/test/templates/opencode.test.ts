@@ -56,9 +56,13 @@ async function createOpenCodeInjectHooks(
 }
 
 interface OpenCodeSpecHooks {
+  "experimental.chat.messages.transform": (
+    input: unknown,
+    output: unknown,
+  ) => Promise<void>;
   event: (input: { event: unknown }) => Promise<void>;
   "tool.execute.before": (
-    input: { tool: string; sessionID: string },
+    input: { tool: string; sessionID: string; callID?: string },
     output: { args: Record<string, unknown> },
   ) => Promise<void>;
 }
@@ -108,12 +112,45 @@ describe("opencode dynamic spec injection", () => {
         args: { filePath: "src/demo.ts", content: "wrong" },
       };
 
-      await expect(
-        hooks["tool.execute.before"](
-          { tool: "write", sessionID: "session-a" },
-          output,
-        ),
-      ).rejects.toThrow("OPEN_CODE_SPEC_RULE");
+      const error = await hooks["tool.execute.before"](
+        { tool: "write", sessionID: "session-a", callID: "call-a" },
+        output,
+      ).then(
+        () => "",
+        (err: Error) => err.message,
+      );
+      expect(error).toContain("retry");
+      expect(error).not.toContain("OPEN_CODE_SPEC_RULE");
+      const part = {
+        type: "tool",
+        callID: "call-a",
+        sessionID: "session-a",
+        state: { status: "error", error },
+      };
+      const user = {
+        info: { role: "user", sessionID: "session-a" },
+        parts: [],
+      };
+      const model = {
+        messages: [
+          user,
+          { parts: [part] },
+          { info: { role: "user", sessionID: "other" }, parts: [] },
+          { parts: [{ ...part, sessionID: "other" }] },
+        ],
+      };
+      await hooks["experimental.chat.messages.transform"]({}, model);
+      await hooks["experimental.chat.messages.transform"]({}, model);
+      expect(model.messages[0]?.parts).toEqual([
+        {
+          type: "text",
+          synthetic: true,
+          text: expect.stringContaining("OPEN_CODE_SPEC_RULE"),
+        },
+      ]);
+      expect(model.messages[2]?.parts).toEqual([]);
+      expect(user.parts).toEqual([]);
+      expect(part.state.error).toBe(error);
       await expect(
         hooks["tool.execute.before"](
           { tool: "write", sessionID: "session-a" },
@@ -133,7 +170,7 @@ describe("opencode dynamic spec injection", () => {
           { tool: "write", sessionID: "session-a" },
           output,
         ),
-      ).rejects.toThrow("OPEN_CODE_SPEC_RULE");
+      ).rejects.toThrow("retry");
 
       const events = readFileSync(join(dir, "hook-events.jsonl"), "utf-8")
         .trim()
@@ -176,7 +213,7 @@ describe("opencode dynamic spec injection", () => {
           { tool: "apply_patch", sessionID: "session-b" },
           { args: { patchText } },
         ),
-      ).rejects.toThrow("OPEN_CODE_SPEC_RULE");
+      ).rejects.toThrow("retry");
 
       const [event] = readFileSync(join(dir, "hook-events.jsonl"), "utf-8")
         .trim()
@@ -211,7 +248,7 @@ describe("opencode dynamic spec injection", () => {
             },
           },
         ),
-      ).rejects.toThrow("OPEN_CODE_SPEC_RULE");
+      ).rejects.toThrow("retry");
 
       const [event] = readFileSync(join(dir, "hook-events.jsonl"), "utf-8")
         .trim()

@@ -11,6 +11,7 @@
  * consumes hook stdout additionalContext (verified absent on 0.2.x).
  */
 
+import { collectSharedHooks } from "./shared.js";
 import { AI_TOOLS } from "../types/ai-tools.js";
 import { getAllAgents } from "../templates/grok/index.js";
 import {
@@ -49,5 +50,9 @@ export function collectGrokTemplates(): Map<string, string> {
     files.set(`.grok/agents/${agent.name}.md`, agent.content);
   }
 
+  const hook = collectSharedHooks(".grok/trellis", "cursor").get(
+    ".grok/trellis/inject-spec-context.py",
+  );
+  if (hook) files.set(".grok/trellis/inject-spec-context.py", hook);
   return files;
 }

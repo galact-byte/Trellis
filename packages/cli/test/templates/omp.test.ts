@@ -51,10 +51,13 @@ function loadOmpExtension(): OmpExtension {
   return extension;
 }
 
-function captureOmpHandlers(): Map<string, OmpEventHandler> {
+function captureOmpHandlers(
+  sendMessage?: (message: unknown) => Promise<void>,
+): Map<string, OmpEventHandler> {
   const handlers = new Map<string, OmpEventHandler>();
   loadOmpExtension()({
     on: (event, handler) => handlers.set(event, handler),
+    sendMessage,
   });
   return handlers;
 }
@@ -119,6 +122,68 @@ async function runSessionStart(
 }
 
 describe("omp templates", () => {
+  it("loads governing specs before edits, permits retry and resets on compaction", async () => {
+    const { root, sessionId } = makeOmpProject();
+    const previous = process.env.TRELLIS_SPEC_STATE_DIR;
+    try {
+      process.env.TRELLIS_SPEC_STATE_DIR = path.join(root, "state");
+      const messages: unknown[] = [];
+      const hooks = captureOmpHandlers(async (message) => {
+        messages.push(message);
+      });
+      const ctx = {
+        cwd: root,
+        sessionManager: { getSessionId: () => sessionId },
+      };
+      const rel = ".omp/extensions/trellis/hooks/inject-spec-context.py";
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      const script = collectOmpTemplates().get(rel);
+      if (!script) throw new Error(`Missing OMP template: ${rel}`);
+      fs.writeFileSync(path.join(root, rel), script);
+      fs.cpSync(
+        path.join(templateDir, "../trellis/scripts"),
+        path.join(root, ".trellis/scripts"),
+        { recursive: true },
+      );
+      fs.mkdirSync(path.join(root, ".trellis/spec"), { recursive: true });
+      fs.writeFileSync(
+        path.join(root, ".trellis/spec/omp.md"),
+        "---\npaths: [src/**]\n---\nOMP_RULE",
+      );
+      const toolCall = hooks.get("tool_call");
+      const compact = hooks.get("session_before_compact");
+      if (!toolCall || !compact)
+        throw new Error(
+          "OMP extension did not register spec injection handlers",
+        );
+      const edit = () =>
+        toolCall({ toolName: "edit", input: { path: "src/a.ts" } }, ctx);
+      const blocked = {
+        block: true,
+        reason: expect.not.stringContaining("OMP_RULE"),
+      };
+      expect(await edit()).toMatchObject(blocked);
+      expect(await edit()).toBeUndefined();
+      await compact({}, ctx);
+      expect(await edit()).toMatchObject(blocked);
+      await compact({}, ctx);
+      await hooks.get("tool_result")?.(
+        { toolName: "read", input: { path: "src/a.ts" } },
+        ctx,
+      );
+      expect(await edit()).toBeUndefined();
+      expect(messages).toHaveLength(3);
+      for (const message of messages)
+        expect(message).toMatchObject({
+          display: false,
+          content: expect.stringContaining("OMP_RULE"),
+        });
+    } finally {
+      if (previous === undefined) delete process.env.TRELLIS_SPEC_STATE_DIR;
+      else process.env.TRELLIS_SPEC_STATE_DIR = previous;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
   it("platform parity: resolves the selected workflow with fallbacks", async () => {
     const { root, taskDir, sessionId } = makeOmpProject();
     try {

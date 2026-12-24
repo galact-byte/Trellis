@@ -21,6 +21,13 @@
         "timeout": 30
       }
     ],
+    "postToolUse": [
+      {
+        "command": "{{PYTHON_CMD}} .cursor/hooks/inject-spec-context.py",
+        "matcher": "^(Read|Write|Edit|StrReplace)$",
+        "timeout": 15
+      }
+    ],
     "sessionStart": [
       {
         "command": "{{PYTHON_CMD}} .cursor/hooks/session-start.py",

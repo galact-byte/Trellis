@@ -26,8 +26,8 @@ paths:
 > front (impossible: this repo's spec tree alone exceeds every injection
 > ceiling) or nothing at all (index-only "read on demand" is unreliable). A
 > spec stays present as the session runs: injected in full the first time, then
-> kept alive by a compact ticket on a fixed refresh window so it never decays
-> out of context. This file's own frontmatter block is a live example of the
+> optionally refreshed on a configured interval. Time alone does not trigger
+> reminders by default. This file's own frontmatter block is a live example of the
 > contract.
 
 ---
@@ -197,7 +197,7 @@ Contract:
 
 ## 4. Injection hook (`shared-hooks/inject-spec-context.py`)
 
-Registered on three platforms:
+Representative integrations (see §8 for the full matrix):
 
 - **Claude Code** uses `PostToolUse` matcher
   `"Read|Edit|Write|MultiEdit"` and receives one structured
@@ -216,9 +216,9 @@ Registered on three platforms:
 - **OpenCode** uses the stable `tool.execute.before` plugin hook for `write`,
   `edit`, and `apply_patch`. The JS adapter maps `filePath` or every
   `patchText` header into the same Python hook payload. OpenCode has no direct
-  `additionalContext` return channel from a tool hook, so a FULL emission is
-  thrown as a model-visible tool error before mutation. OpenCode continues the
-  session, the model reads the spec and retries, and the shared state makes
+  `additionalContext` return channel from a tool hook. A first FULL emission
+  before mutation throws only a short retry notice. The messages transform
+  supplies the spec to the model separately, and the shared state makes
   that retry silent. Ticket-only output has no deny decision and proceeds.
 
 Claude Code and Codex register `SessionStart(source=clear|compact)` to record a
@@ -301,7 +301,14 @@ read+hashed — it degrades straight to an index line with a stderr warn.
 State is written before this intentional denial, so the retry is silent for
 unchanged specs. A ticket-only response omits both permission fields and lets
 the tool call run. Codex consumes the permission fields natively; the OpenCode
-adapter turns the same FULL decision into a model-visible thrown error.
+adapter throws a short retry notice only. OpenCode and Kilo deliver the body
+as an ephemeral synthetic part during `experimental.chat.messages.transform`,
+matched by session and tool call. Never mutate stored tool results or include
+spec text in errors. Pi and OMP deliver hidden custom messages (`display: false`).
+All four adapters also load rules on successful reads, so an unchanged later
+edit can proceed without a retry. A direct write, changed spec or compaction
+can still require one retry. Tests must check both model delivery and the
+absence of spec bodies in visible errors.
 
 Top-level `try/except → sys.exit(0)`: failures never crash or block the
 session. Claude never blocks a tool result; Codex and OpenCode block only a
@@ -596,7 +603,7 @@ spec_injection:
   enabled: true # false disables push injection entirely
   max_spec_chars: 9400 # per matched spec file; 0 = unlimited
   max_total_chars: 9500 # whole per-event payload; 0 = unlimited
-  refresh_window_seconds: 2700 # fixed wall-clock window; 0 = never refresh
+  refresh_window_seconds: 0 # Reload on content changes or context resets; set a positive interval in seconds for periodic reminders.
   tools: # tool events that trigger injection
     - Read
     - Edit
@@ -656,14 +663,22 @@ python3 .trellis/scripts/get_context.py --mode spec --file packages/cli/src/comm
 | Claude Code                                                                                  | ✅ wired       | PostToolUse fires for **sub-agent tool calls too** — injection lands in the editing agent's own context. Windows: cosmetic "hook error" display bug on record (claude-code#45065); if PostToolUse ever fails to fire, the feature degrades to nothing.                                                                                                                                                                                            |
 | Codex                                                                                        | ✅ wired       | Codex 0.145.0 hook schema and runtime re-verified 2026-07-28: `Edit|Write` aliases select `apply_patch`; PreToolUse accepts `additionalContext` together with `permissionDecision: deny`; `SessionStart(source=compact)` runs before immediate continuation. FULL blocks deny once and the model retries; ticket-only reminders proceed. Project hooks still require Codex trust/review. |
 | OpenCode                                                                                     | ✅ wired       | OpenCode 1.17.18 stable plugin API verified 2026-07-29: `tool.execute.before` exposes `write`/`edit` `filePath` and complete `apply_patch.patchText`. Throwing blocks mutation, persists a model-visible tool error, and starts another model turn. FULL blocks once and retry proceeds; `session.compacted` resets exposure.                                                       |
-| cursor, gemini, qoder, copilot, codebuddy, droid, kiro, trae, zcode, pi, omp, snow           | follow-up      | Register only after verifying the platform has a tool-event hook that consumes injected context and, for pre-tool hooks, can return it to the model before retry.                                                                                                                                                                                                                                                                               |
-| kilo, antigravity, devin                                                                     | ❌ impossible  | No hook surface at all.                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| grok                                                                                         | ❌ impossible  | Hook stdout `additionalContext` is not consumed (verified 0.2.x).                                                                                                                                                                                                                                                                                                                                                                             |
-| kimi                                                                                         | ❌ impossible  | Hooks are user-level only (`~/.kimi-code/config.toml`); Trellis writes no project-level hook files.                                                                                                                                                                                                                                                                                                                                           |
-| reasonix                                                                                     | ❌ impossible  | No prompt/tool hook surface.                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Kiro CLI V3 | PostToolUse | `trellis-dispatch.json` registers the built-in file tools. The shared hook maps `tool_input.path` and emits `hookSpecificOutput.additionalContext`. This registration does not cover Kiro IDE or CLI 2.x. |
+| CodeBuddy, Droid, Qoder, Trae, ZCode | PostToolUse | File tools use the shared hook. ZCode anchors commands to `ZCODE_PROJECT_DIR`. |
+| Gemini CLI | AfterTool | Returns context after a matching file operation. |
+| Copilot | postToolUse | Reads `toolArgs` and `sessionId`; returns `additionalContext`. |
+| Cursor | postToolUse | Uses `conversation_id` and `additional_context`. |
+| Devin CLI | PostToolUse | Registers `read`, `edit` and `write` in `.devin/hooks.v1.json`. |
+| Pi, OMP | Extension | Hidden context after reads; short retry on first governed mutation without prior exposure. |
+| Kilo CLI | Plugin | The project server plugin shares OpenCode's pre-tool adapter and compaction reset. |
+| Snow | Pull | The post-tool result can be replaced or failed, not augmented separately. |
+| Antigravity | PostToolUse → PreInvocation | `.agents/hooks.json` queues successful `read_file`, `write_file`, `edit_file` paths (`toolCall.args.Path`) per project and `conversationId`. PreInvocation claims records atomically, ignores records aged 300s or more and returns `injectSteps[].systemMessage.systemMessage`. Never store results or use `overwriteResult`. |
+| Grok | Pull by default | Terminal UI ignores passive hook stdout. [Agents Window](https://docs.x.ai/build/agents-window/hooks) reads `postToolUse.additional_context` via `.cursor/hooks.json` when Cursor is also configured. Grok alone only registers the `.grok/trellis/` adapter in that shared file on explicit opt-in. Use `trellis spec-hooks grok enable|status|disable`; disabling leaves Cursor-owned entries intact. |
+| Kimi | Opt-in | Use `trellis spec-hooks kimi enable|status|disable` from a trusted project (Python 3.11+ for TOML validation). The user-wide `~/.kimi/config.toml` runs the registered script across sessions; disable before moving or uninstalling. Manual fallback: `.kimi-code/trellis/hooks.toml.example`. `PostToolUse` appends plain stdout for ReadFile, WriteFile and StrReplaceFile. |
+| Reasonix | Pull | The 2.61 runner collects additional context on session start, not in `PostToolUse`. |
+| DeepSeek Harness | Opt-in | Mount the Claude Code bridge with `configPath: ./.dsh/trellis/hooks.json` for a single trusted project root. `PostToolUse` appends context for read, write and edit. |
 
-Pull mode (`--mode spec`) works on **every** platform; "impossible" above
-refers to push injection only.
+All platforms can query `--mode spec --file <path>`. Registration and protocol tests do not establish client-side consumption.
 
 Distribution invariant (hard-learned): every shared-hook template file MUST be
 registered in `SHARED_HOOKS_BY_PLATFORM` for at least one platform and in the
@@ -781,8 +796,9 @@ false` → empty; non-trigger tool / missing `file_path` / no `.trellis` → emp
 - Codex first `apply_patch` FULL → `permissionDecision: deny`; identical retry
   → empty; refresh ticket → context with no permission decision; multi-file
   Add/Update/Delete/Move paths all match and a shared spec emits once.
-- OpenCode first `write` / `edit` / `apply_patch` FULL → model-visible tool
-  error containing the spec; identical retry → empty and mutation proceeds;
+- OpenCode and Kilo first `write` / `edit` / `apply_patch` FULL → short retry
+  notice without spec text; model receives the spec via the messages transform;
+  identical retry → empty and mutation proceeds;
   `session.compacted` resets the state so the next governed mutation loads the
   full spec again.
 

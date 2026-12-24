@@ -239,24 +239,24 @@ describe("platform parity", () => {
   // Independent contract: an added platform must declare its integration, even for pull-only hosts.
   const capabilities = {
     "claude-code": ["hook", true, "gate"],
-    cursor: ["hook", false, "manual"],
+    cursor: ["hook", true, "manual"],
     opencode: ["plugin", true, "manual"],
     codex: ["hook", true, "manual"],
-    kilo: ["pull", false, "manual"],
-    kiro: ["hook", false, "manual"],
+    kilo: ["pull", true, "manual"],
+    kiro: ["hook", true, "manual"],
     gemini: ["hook", true, "manual"],
-    antigravity: ["pull", false, "manual"],
-    devin: ["pull", false, "manual"],
+    antigravity: ["pull", true, "manual"],
+    devin: ["pull", true, "manual"],
     qoder: ["hook", true, "manual"],
     codebuddy: ["hook", true, "gate"],
-    copilot: ["hook", false, "manual"],
+    copilot: ["hook", true, "manual"],
     droid: ["hook", true, "gate"],
     dsh: ["pull", false, "manual"],
     pi: ["extension", true, "tool"],
     reasonix: ["pull", false, "manual"],
-    zcode: ["hook", false, "manual"],
-    trae: ["hook", false, "manual"],
-    omp: ["extension", false, "tool"],
+    zcode: ["hook", true, "manual"],
+    trae: ["hook", true, "manual"],
+    omp: ["extension", true, "tool"],
     grok: ["pull", false, "manual"],
     kimi: ["pull", false, "manual"],
     snow: ["pull", false, "manual"],
@@ -269,10 +269,44 @@ describe("platform parity", () => {
     ]
   >;
 
+  it("loads the generated Kilo server plugin", async () => {
+    const files = collectPlatformTemplates("kilo");
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kilo-spec-"));
+    try {
+      for (const [file, body] of files) {
+        if (!file.endsWith(".js")) continue;
+        fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+        fs.writeFileSync(path.join(root, file), body);
+      }
+      fs.writeFileSync(path.join(root, "package.json"), '{"type":"module"}');
+      const entry = path.join(root, ".kilocode/plugin/trellis-spec.js");
+      const { default: plugin } = await import(entry);
+      const hooks = await plugin.server({ directory: root });
+      expect(hooks["tool.execute.before"]).toBeTypeOf("function");
+      expect(hooks["tool.execute.after"]).toBeTypeOf("function");
+      expect(hooks["experimental.chat.messages.transform"]).toBeTypeOf(
+        "function",
+      );
+      expect(
+        collectPlatformTemplates("kilo").get(".kilocode/lib/spec-context.js"),
+      ).toEqual(
+        collectPlatformTemplates("opencode").get(
+          ".opencode/lib/spec-context.js",
+        ),
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
   it.each(PLATFORM_IDS)(
     "%s ships its declared entry and path integration",
     (id) => {
       const [entry, spec, dispatch] = capabilities[id];
+      if (id === "antigravity") {
+        const hooks = collectPlatformTemplates(id).get(".agents/hooks.json");
+        expect(hooks).toContain("PostToolUse");
+        expect(hooks).toContain("PreInvocation");
+      }
       const files = [...collectPlatformTemplates(id)];
       const config = files
         .filter(([p]) => p.endsWith(".json"))
@@ -292,9 +326,24 @@ describe("platform parity", () => {
         files.some(([p]) => p.endsWith("/extensions/trellis/index.ts")),
       ).toBe(entry === "extension");
       expect(files.some(([p]) => p.endsWith("/inject-spec-context.py"))).toBe(
-        spec,
+        spec || id === "kimi" || id === "dsh" || id === "grok",
       );
-      expect((config + adapters).includes("inject-spec-context.py")).toBe(spec);
+      const optional =
+        id === "dsh"
+          ? ".dsh/trellis/hooks.json"
+          : ".kimi-code/trellis/hooks.toml.example";
+      if (id === "kimi" || id === "dsh") {
+        const registration = new Map(files).get(optional);
+        expect(registration).toContain("PostToolUse");
+        expect(registration).toContain("inject-spec-context.py");
+        if (id === "dsh")
+          expect(
+            JSON.parse(registration ?? "{}").hooks.PostToolUse,
+          ).toHaveLength(1);
+      }
+      expect((config + adapters).includes("inject-spec-context.py")).toBe(
+        spec || id === "dsh",
+      );
       if (dispatch === "gate") {
         expect(config).toContain("PreToolUse");
         expect(config).toContain("inject-subagent-context.py");
@@ -310,6 +359,10 @@ describe("platform parity", () => {
     expect(before).toContain("superseded_by");
     expect(before).toContain("dispatch_mode");
     expect(before).toContain("new target path");
+    expect(before).toContain(
+      'get_context.py --mode spec --file "<repo-relative-path>"',
+    );
+    expect(before).not.toContain("{{PYTHON_CMD}}");
   });
 
   it("anchors both Copilot events to the workspace", () => {

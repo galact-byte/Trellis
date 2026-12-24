@@ -3,7 +3,7 @@
  *
  * dsh is a class-2 pull-based platform (agentCapable via the `subagent` tool,
  * no shipped session-start hook, no project-level hooks/settings Trellis may
- * write). Three output paths:
+ * write). Default output paths:
  * - `.agents/skills/` — workflow + bundled skills, written via the NEUTRAL
  *   resolver so the files stay byte-identical to Codex/Gemini/Pi/Kimi writes
  *   into the same shared root (dsh discovers `.agents/skills/` natively).
@@ -16,13 +16,13 @@
  *
  * dsh has no project-level hooks/settings file Trellis may write and no
  * declarative custom sub-agent definitions (dispatch goes through the
- * `subagent` tool), so no hooks, settings, or extension files are written and
- * the agent prompts ship as skills.
+ * `subagent` tool). `.dsh/trellis/` is inert until the operator mounts the bridge.
  */
 
 import { AI_TOOLS } from "../types/ai-tools.js";
 import { getAllAgents, getDshGuide } from "../templates/dsh/index.js";
 import {
+  collectSharedHooks,
   applyPullBasedPreludeMarkdown,
   collectSkillTemplates,
   replacePythonCommandLiterals,
@@ -74,7 +74,7 @@ function resolveDshAgentSkills(): AgentContent[] {
  */
 export function collectDshTemplates(): Map<string, string> {
   const ctx = AI_TOOLS.dsh.templateContext;
-  const files = new Map<string, string>();
+  const files = collectSharedHooks(".dsh/trellis", "dsh");
 
   // 1. Workflow + bundled skills → shared `.agents/skills/` (neutral
   //    rendering, byte-identical to Codex/Gemini/Pi/Kimi writes).
@@ -96,6 +96,16 @@ export function collectDshTemplates(): Map<string, string> {
 
   // 3. Operator guide → `.dsh/DSH.md`.
   files.set(".dsh/DSH.md", getDshGuide());
+  const command =
+    "node .trellis/scripts/python.cjs .dsh/trellis/inject-spec-context.py";
+  const group = {
+    matcher: "^(read|write|edit)$",
+    hooks: [{ type: "command", command }],
+  };
+  files.set(
+    ".dsh/trellis/hooks.json",
+    JSON.stringify({ hooks: { PostToolUse: [group] } }, null, 2) + "\n",
+  );
 
   return files;
 }

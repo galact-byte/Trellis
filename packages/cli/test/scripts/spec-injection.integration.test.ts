@@ -229,6 +229,7 @@ function runHook(
   tmp: string,
   input: string,
   extraEnv: Record<string, string> = {},
+  hookPath = HOOK_PATH,
 ): { status: number | null; stdout: string; stderr: string } {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -254,7 +255,7 @@ function runHook(
     Object.entries(env).filter(([key]) => !identityBearing.test(key)),
   );
   Object.assign(cleanEnv, extraEnv);
-  const r = spawnSync(testPython, [HOOK_PATH], {
+  const r = spawnSync(testPython, [hookPath], {
     cwd: tmp,
     encoding: "utf-8",
     input,
@@ -1059,6 +1060,41 @@ print(f"v={rec['v']} version={STATE_VERSION} reset={rec['reset']}")
       );
     }
 
+    it("Antigravity queues successful paths per conversation and injects once before inference", () => {
+      writeGoverningSpec();
+      const hook = path.join(tmp, ".agents/hooks/inject-spec-context.py");
+      fs.mkdirSync(path.dirname(hook), { recursive: true });
+      fs.copyFileSync(HOOK_PATH, hook);
+      const run = (conversationId: string, event = {}) =>
+        runHook(
+          tmp,
+          JSON.stringify({
+            cwd: tmp,
+            conversationId,
+            hookEventName: "PreInvocation",
+            ...event,
+          }),
+          {},
+          hook,
+        ).stdout;
+      const post = {
+        hookEventName: "PostToolUse",
+        toolCall: { name: "edit_file", args: { Path: EDITED } },
+        result: "not for storage",
+      };
+      expect(run("a", { ...post, error: "failed" })).toBe("");
+      expect(run("a")).toBe("");
+      expect(run("a", post)).toBe("");
+      expect(run("b")).toBe("");
+      const response = JSON.parse(run("a"));
+      expect(response.injectSteps[0].systemMessage.systemMessage).toContain(
+        "Command spec body.",
+      );
+      expect(run("a")).toBe("");
+      expect(run("a", post)).toBe("");
+      expect(run("a")).toBe("");
+    }, 60000);
+
     it("emits a full <spec-context sha256> block on the first touch", () => {
       writeGoverningSpec();
 
@@ -1120,6 +1156,7 @@ print(f"v={rec['v']} version={STATE_VERSION} reset={rec['reset']}")
     });
 
     it("allows a Codex apply_patch when only a refresh ticket is due", () => {
+      writeConfig(tmp, ["spec_injection:", "  refresh_window_seconds: 2700"]);
       writeGoverningSpec();
       const payload = buildCodexPatchPayload(
         tmp,
@@ -1208,8 +1245,7 @@ print(f"v={rec['v']} version={STATE_VERSION} reset={rec['reset']}")
       expect(first.status).toBe(0);
       expect(additionalContext(first.stdout)).toContain("<spec-context");
 
-      // No transcript → wall-clock window (default 2700s); a second touch this
-      // soon is well inside it → nothing emitted.
+      writeConfig(tmp, ["spec_injection:", "  refresh_window_seconds: 2700"]);
       const second = runHook(tmp, payload);
       expect(second.status).toBe(0);
       expect(second.stdout.trim()).toBe("");
@@ -2229,6 +2265,123 @@ print(f"v={rec['v']} version={STATE_VERSION} reset={rec['reset']}")
         // Plural-agnostic: the summary wording carries a dynamic plural.
         expect(ctx).not.toMatch(/\(\+\d+ more governing spec/);
       });
+
+      it.each([
+        "pi",
+        "opencode",
+        "codex",
+        "claude",
+        "codebuddy",
+        "factory",
+        "qoder",
+        "gemini",
+        "copilot",
+        "kiro",
+        "cursor",
+        "kimi-code",
+        "dsh",
+        "devin",
+        "trae",
+        "zcode",
+      ])(
+        "%s refreshes truncated specs only on change or explicit schedule",
+        (host) => {
+          const body =
+            "---\npaths:\n  - src/commands/**\n---\n" + "R".repeat(30000);
+          const file = writeSpec(tmp, "cli/commands.md", body);
+          const hook = path.join(
+            tmp,
+            host === "copilot" ? ".github/copilot" : `.${host}`,
+            "hooks",
+            "inject-spec-context.py",
+          );
+          fs.mkdirSync(path.dirname(hook), { recursive: true });
+          fs.copyFileSync(HOOK_PATH, hook);
+          const edit =
+            host === "kimi-code"
+              ? buildPayload(tmp, {
+                  filePath: EDITED,
+                  toolName: "StrReplaceFile",
+                })
+              : host === "devin" || host === "dsh"
+                ? JSON.stringify({
+                    hook_event_name: "PostToolUse",
+                    session_id: "devin-test",
+                    cwd: tmp,
+                    tool_name: "edit",
+                    tool_input: { path: EDITED },
+                  })
+                : host === "cursor"
+                  ? JSON.stringify({
+                      hook_event_name: "postToolUse",
+                      conversation_id: "cursor-test",
+                      cwd: tmp,
+                      tool_name: "Write",
+                      tool_input: { path: EDITED },
+                    })
+                  : host === "copilot"
+                    ? JSON.stringify({
+                        sessionId: "copilot-test",
+                        cwd: tmp,
+                        toolName: "edit",
+                        toolArgs: { path: EDITED },
+                      })
+                    : host === "kiro"
+                      ? JSON.stringify({
+                          hook_event_name: "PostToolUse",
+                          session_id: "kiro-test",
+                          cwd: tmp,
+                          tool_name: "read_file",
+                          tool_input: { path: EDITED },
+                        })
+                      : buildPayload(tmp, { filePath: EDITED });
+          const payload =
+            host === "codex"
+              ? buildCodexPatchPayload(
+                  tmp,
+                  `*** Begin Patch\n*** Update File: ${EDITED}\n@@\n-old\n+new\n*** End Patch\n`,
+                )
+              : host === "gemini"
+                ? buildPayload(tmp, {
+                    filePath: EDITED,
+                    toolName: "replace",
+                  }).replace("PostToolUse", "AfterTool")
+                : ["pi", "opencode"].includes(host)
+                  ? edit.replace("PostToolUse", "PreToolUse")
+                  : edit;
+          const run = () => runHook(tmp, payload, {}, hook);
+          const first = run().stdout;
+          expect(first).toContain("[Trellis: truncated at");
+          if (host === "kimi-code")
+            expect(first.trimStart()).toMatch(/^<spec-context/);
+          if (host === "dsh")
+            expect(additionalContext(first)).toContain("<spec-context");
+          if (host === "cursor")
+            expect(JSON.parse(first).additional_context).toContain(
+              "<spec-context",
+            );
+          if (host === "copilot")
+            expect(JSON.parse(first).additionalContext).toContain(
+              "<spec-context",
+            );
+          const shard = soleShard(tmp);
+          const stale = () =>
+            fs.writeFileSync(
+              shard,
+              JSON.stringify({ ...readShardRecords(shard).at(-1), ts: 0 }) +
+                "\n",
+            );
+          stale();
+          const repeat = run();
+          expect(repeat.status).toBe(0);
+          expect(repeat.stdout.trim()).toBe("");
+          fs.appendFileSync(file, "changed");
+          expect(run().stdout).toContain("<spec-context");
+          stale();
+          writeConfig(tmp, ["spec_injection:", "  refresh_window_seconds: 1"]);
+          expect(run().stdout).toContain("<spec-context");
+        },
+      );
 
       it("a truncated FULL is recorded incomplete and re-taught, never ticketed as if shown whole", () => {
         // "You were shown this spec earlier" must never be a lie: the agent

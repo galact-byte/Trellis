@@ -107,7 +107,7 @@ const MAX_TOOL_ARG_CHARS = 2048;
 const MAX_TOOLS = 256;
 const MAX_PARALLEL_PROMPTS = 6;
 const ABORT_KILL_GRACE_MS = 1500;
-const SESSION_OVERVIEW_TIMEOUT_MS = 1500;
+const SESSION_OVERVIEW_TIMEOUT_MS = 5000;
 const THROTTLE_MS = 500;
 const FIRST_REPLY_NOTICE = `<first-reply-notice>
 On the first visible assistant reply in this session, briefly acknowledge that Trellis SessionStart context loaded.
@@ -1290,31 +1290,34 @@ function runSpecHook(root: string, payload: JsonObject): JsonObject | null {
 }
 
 function specGate(
+  send: SendNotice | undefined,
   ev: { toolName?: string; input?: JsonObject },
   ctx?: PiExtensionContext,
 ): { block: true; reason: string } | undefined {
   if (hooksDisabled()) return undefined;
-  if (ev.toolName !== "edit" && ev.toolName !== "write") return undefined;
+  const read = ev.toolName === "read";
+  if (read ? !send : ev.toolName !== "edit" && ev.toolName !== "write") return undefined;
   const target = isObj(ev.input) ? ev.input.path : undefined;
   if (typeof target !== "string" || !target.trim()) return undefined;
   const root = resolveRoot(ctx);
   const result = runSpecHook(root, {
-    hook_event_name: "PreToolUse",
+    hook_event_name: read ? "PostToolUse" : "PreToolUse",
     session_id: currentSessionId(ctx) ?? undefined,
     cwd: root,
-    tool_name: ev.toolName === "edit" ? "Edit" : "Write",
+    tool_name: read ? "Read" : ev.toolName === "edit" ? "Edit" : "Write",
     tool_input: { file_path: target.trim() },
   });
   const context = result?.additionalContext;
-  if (result?.permissionDecision !== "deny" || typeof context !== "string")
+  if ((!read && result?.permissionDecision !== "deny") || typeof context !== "string" || !context.trim())
     return undefined;
-  return {
-    block: true,
-    reason:
-      "Trellis loaded governing specs before this tool call. " +
-      "Follow them, then retry the same tool call.\n\n" +
-      context,
-  };
+  try {
+    if (send) {
+      send({ customType: "trellis-spec-context", content: context, display: false }, { deliverAs: "steer" });
+      if (read) return undefined;
+      return { block: true, reason: "Apply the supplied project rules, then retry." };
+    }
+  } catch { /* Fall back to explicit lookup, never print the spec body. */ }
+  return { block: true, reason: "Read the matching .trellis/spec rules for this path, then retry." };
 }
 
 function resetSpecState(ctx?: PiExtensionContext): void {
@@ -2016,7 +2019,7 @@ async function runSubagent(
 }
 
 // ── Extension ──────────────────────────────────────────────────────────
-type SendNotice = (message: { customType: string; content: string; display: boolean }, options: { triggerTurn: boolean; deliverAs: "followUp" }) => void;
+type SendNotice = (message: { customType: string; content: string; display: boolean }, options: { triggerTurn?: boolean; deliverAs: "followUp" | "steer" }) => void;
 interface BackgroundJob {
   owner: string;
   task: string | null;
@@ -2430,15 +2433,17 @@ export default function trellisExtension(pi: {
       !cmdHasTrellisCtx(ev.input.command)
     )
       ev.input.command = `export TRELLIS_CONTEXT_ID=${shellQuote(k)}; ${ev.input.command}`;
-    return specGate(ev, ctx);
+    if (ev.toolName !== "read") return specGate(pi.sendMessage?.bind(pi), ev, ctx);
   });
   pi.on?.("session_compact", (_event, ctx) => {
     resetSpecState(ctx);
   });
   // Preserve progress details from execute(); mark failed subagent results through
   // the official tool_result patch hook instead of throwing away renderer details.
-  pi.on?.("tool_result", (event) => {
-    const ev = event as { toolName?: string; details?: unknown };
+  pi.on?.("tool_result", (event, ctx) => {
+    const ev = event as { toolName?: string; details?: unknown; input?: JsonObject; isError?: boolean };
+    if (ev.toolName === "read" && !ev.isError)
+      specGate(pi.sendMessage?.bind(pi), ev, ctx);
     if (
       ev.toolName === "trellis_subagent" &&
       isObj(ev.details) &&

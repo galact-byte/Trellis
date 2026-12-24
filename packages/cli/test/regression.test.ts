@@ -10283,7 +10283,12 @@ describe("regression: collectTemplates paths match init directory structure (0.3
     for (const key of keys) {
       expect(
         key.startsWith(".kilocode/workflows/") ||
-          key.startsWith(".kilocode/skills/"),
+          key.startsWith(".kilocode/skills/") ||
+          [
+            ".kilocode/plugin/trellis-spec.js",
+            ".kilocode/lib/spec-context.js",
+            ".kilocode/hooks/inject-spec-context.py",
+          ].includes(key),
         `kilo path should use workflows/ or skills/: ${key}`,
       ).toBe(true);
     }
@@ -10296,7 +10301,12 @@ describe("regression: collectTemplates paths match init directory structure (0.3
     const keys = [...templates.keys()];
     for (const key of keys) {
       expect(
-        key.startsWith(".devin/workflows/") || key.startsWith(".devin/skills/"),
+        key.startsWith(".devin/workflows/") ||
+          key.startsWith(".devin/skills/") ||
+          [
+            ".devin/hooks.v1.json",
+            ".devin/hooks/inject-spec-context.py",
+          ].includes(key),
         `devin path should use workflows/ or skills/: ${key}`,
       ).toBe(true);
     }

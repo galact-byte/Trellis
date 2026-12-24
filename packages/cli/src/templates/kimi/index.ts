@@ -10,8 +10,8 @@
  * - The same agent prompts are also installed as project-level custom
  *   sub-agent definitions under `.kimi-code/agents/<name>.md`.
  *
- * Kimi has no project-level hooks/settings file Trellis may write, so no
- * hooks or settings are shipped; trellis-implement / trellis-check get the
+ * Kimi hook registration is user-scoped and opt-in. The configurator ships
+ * an example only; trellis-implement / trellis-check get the
  * pull-based prelude, trellis-research stays standalone.
  */
 

@@ -164,7 +164,7 @@ describe("trae hooks.json registers SessionStart + UserPromptSubmit", () => {
     const raw = fs.readFileSync(hooksPath, "utf-8");
     const parsed = JSON.parse(raw) as { hooks?: Record<string, unknown> };
     expect(Object.keys(parsed.hooks ?? {}).sort()).toEqual(
-      ["PreToolUse", "SessionStart", "UserPromptSubmit"].sort(),
+      ["PostToolUse", "PreToolUse", "SessionStart", "UserPromptSubmit"].sort(),
     );
   });
 

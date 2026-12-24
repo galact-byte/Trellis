@@ -1092,7 +1092,33 @@ export default function(pi: ExtensionAPI): void {
       }
    });
 
-   pi.on("session_before_compact", async () => {
+   async function specContext(root: string, key: string | null, event: Record<string, unknown>) {
+      const script = join(root, ".omp/extensions/trellis/hooks/inject-spec-context.py");
+      if (!key || !existsSync(script)) return;
+      const result = spawnSync("node", [join(root, ".trellis/scripts/python.cjs"), script], {
+         cwd: root, encoding: "utf8", timeout: 10000, windowsHide: true,
+         input: JSON.stringify({ cwd: root, session_id: key, ...event }),
+         env: { ...process.env, TRELLIS_CONTEXT_ID: key },
+      });
+      if (result.status !== 0 || !result.stdout.trim()) return;
+      try {
+         const out = JSON.parse(result.stdout).hookSpecificOutput;
+         const read = event.tool_name === "Read";
+         if ((read || out?.permissionDecision === "deny") && typeof out?.additionalContext === "string" && out.additionalContext.trim()) {
+            try {
+               await pi.sendMessage({ customType: "trellis-spec-context", content: out.additionalContext, display: false });
+               if (read) return;
+               return { block: true, reason: "Apply the supplied project rules, then retry." };
+            } catch {
+               return { block: true, reason: "Read the matching .trellis/spec rules for this path, then retry." };
+            }
+         }
+      } catch { /* A malformed hook response must not block edits. */ }
+   }
+
+   pi.on("session_before_compact", async (_event, ctx) => {
+      const root = projectRoot ?? findProjectRoot(ctx?.cwd ?? process.cwd());
+      if (root) await specContext(root, rememberContextKey(ctx), { hook_event_name: "SessionStart", source: "compact" });
       lastCompactionTs = Date.now();
       lateTask = undefined;
    });
@@ -1206,7 +1232,27 @@ export default function(pi: ExtensionAPI): void {
    // OMP passes Bash event.input through to the tool execution parameters, so
    // inject the session key through the shell-agnostic env field. An explicit
    // per-call value wins over the derived key.
+   pi.on("tool_result", async (event, ctx) => {
+      if (event.toolName !== "read" || event.isError || !pi.sendMessage) return;
+      const file = event.input?.path;
+      if (typeof file !== "string" || !file.trim()) return;
+      const root = projectRoot ?? findProjectRoot(ctx?.cwd ?? process.cwd());
+      if (root) await specContext(root, rememberContextKey(ctx), {
+         hook_event_name: "PostToolUse", tool_name: "Read", tool_input: { file_path: file },
+      });
+   });
+
    pi.on("tool_call", (event, ctx) => {
+      if (event.toolName === "edit" || event.toolName === "write") {
+         const file = (event.input as { path?: unknown })?.path;
+         if (typeof file !== "string" || !file.trim()) return;
+         const root = projectRoot ?? findProjectRoot(ctx?.cwd ?? process.cwd());
+         if (root) return specContext(root, rememberContextKey(ctx), {
+            hook_event_name: "PreToolUse", tool_name: event.toolName === "edit" ? "Edit" : "Write",
+            tool_input: { file_path: file },
+         });
+         return;
+      }
       if (event.toolName === "task" && !isSubAgent) {
          const root = projectRoot ?? findProjectRoot((ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd());
          if (!root) return;

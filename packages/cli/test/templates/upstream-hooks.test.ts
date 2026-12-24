@@ -15,6 +15,28 @@ const hooks = resolve("src/templates/shared-hooks");
 const python = process.platform === "win32" ? "python" : "python3";
 const available = spawnSync(python, ["--version"]).status === 0;
 
+it.skipIf(!available).each(["session-start", "inject-workflow-state"])(
+  "ignores an ancestor containing only spec injection state: %s",
+  (name) => {
+    const home = mkdtempSync(join(tmpdir(), "spec-state-"));
+    try {
+      const cwd = join(home, "unrelated");
+      mkdirSync(cwd);
+      mkdirSync(join(home, ".trellis/spec-inject"), { recursive: true });
+      const result = spawnSync(python, [join(hooks, `${name}.py`)], {
+        cwd,
+        input: JSON.stringify({ cwd, prompt: "hello" }),
+        encoding: "utf8",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toBe("");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
+
 it.skipIf(!available).each(["codebuddy", "droid", "qoder", "gemini"] as const)(
   "delivers matching specs and checks supported inline gates for %s",
   (id) => {

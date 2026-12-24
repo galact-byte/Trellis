@@ -68,7 +68,7 @@ tickets are counted last and dropped (with a stderr warning) only if even they
 do not fit.
 
 Refresh window (config.yaml `spec_injection:`): `refresh_window_seconds`
-(default 2700; `0` = never refresh unchanged content solely because time
+(default 0; `0` = never refresh unchanged content solely because time
 passed).
 
 Fail-open on errors: non-matching events, malformed paths, no matches, or any
@@ -133,7 +133,7 @@ DEFAULT_MAX_SPEC_CHARS = 9400
 DEFAULT_MAX_TOTAL_CHARS = 9500
 
 # Refresh-window default. `0` = never refresh solely because time passed.
-DEFAULT_REFRESH_WINDOW_SECONDS = 2700
+DEFAULT_REFRESH_WINDOW_SECONDS = 0
 
 # State-file base dir (overridable for tests / hermeticity) and GC policy.
 STATE_ENV_DIR = "TRELLIS_SPEC_STATE_DIR"
@@ -248,7 +248,7 @@ def get_spec_injection_settings(
           enabled: true
           max_spec_chars: 9400
           max_total_chars: 9500
-          refresh_window_seconds: 2700
+          refresh_window_seconds: 0
           tools:
             - Read
             - Edit
@@ -642,6 +642,69 @@ def _read_input() -> dict:
         return {}
 
 
+def _antigravity_paths(root: Path, data: dict, tools: tuple[str, ...]) -> list[str]:
+    """Bridge PostToolUse to PreInvocation without retaining tool results."""
+    from common.spec_match import normalize_repo_relative  # type: ignore[import-not-found]
+
+    conversation = data.get("conversationId")
+    if not isinstance(conversation, str) or not conversation.strip():
+        return []
+    key = hashlib.sha256(conversation.encode()).hexdigest()
+    base = _state_base_dir()
+    directory = base / _project_id(root)
+    if directory.is_symlink():
+        return []
+    prefix = f"ag_pending_{key}_"
+    event = data.get("hookEventName")
+    if event == "PostToolUse" and not data.get("error"):
+        call = data.get("toolCall")
+        if not isinstance(call, dict) or not isinstance(call.get("args"), dict):
+            return []
+        name = call.get("name")
+        if not isinstance(name, str):
+            return []
+        tool = {"read_file": "Read", "write_file": "Write", "edit_file": "Edit"}.get(name)
+        path = call["args"].get("Path")
+        if tool not in tools or not isinstance(path, str) or not path.strip():
+            return []
+        relative = normalize_repo_relative(root, path)
+        if not relative:
+            return []
+        _maybe_gc(base)
+        directory.mkdir(parents=True, exist_ok=True)
+        # Publish complete records atomically, even for parallel tool calls on Windows.
+        pending = directory / f"{prefix}{uuid.uuid4().hex}.jsonl"
+        temp = directory / f"ag_tmp_{uuid.uuid4().hex}.jsonl"
+        with temp.open("x", encoding="utf-8") as stream:
+            stream.write(json.dumps(relative))
+        temp.replace(pending)
+        return []
+    if event != "PreInvocation":
+        return []
+    data["session_id"] = f"ag_{key}"
+    paths = []
+    for pending in directory.glob(f"{prefix}*.jsonl"):
+        if not re.fullmatch(r"[a-f0-9]{32}\.jsonl", pending.name[len(prefix):]):
+            continue
+        if pending.is_symlink() or not pending.is_file():
+            continue
+        claimed = directory / f"ag_claim_{uuid.uuid4().hex}.jsonl"
+        try:
+            pending.rename(claimed)
+        except OSError:
+            continue  # Another invocation already claimed this record.
+        try:
+            if time.time() - claimed.stat().st_mtime < 300:
+                path = json.loads(claimed.read_text(encoding="utf-8"))
+                if isinstance(path, str):
+                    paths.append(path)
+        except (OSError, ValueError):
+            continue
+        finally:
+            claimed.unlink(missing_ok=True)
+    return sorted(set(paths))
+
+
 def main() -> int:
     if os.environ.get("TRELLIS_HOOKS") == "0" or os.environ.get("TRELLIS_DISABLE_HOOKS") == "1":
         return 0
@@ -654,6 +717,15 @@ def main() -> int:
     root = find_trellis_root(Path(cwd))
     if root is None:
         return 0
+    host = Path(__file__).parent.parent.name
+    if host == ".grok":
+        host = ".cursor"  # Agents Window uses the Cursor project hook protocol.
+    if host in (".kimi-code", ".dsh"):
+        # User/process-wide registrations must not load scripts from another project.
+        if root.resolve() != Path(__file__).resolve().parents[2]:
+            return 0
+        if input_data.get("hook_event_name") != "PostToolUse":
+            return 0
     # Bail out before any spec scan when the project has no spec directory.
     if not (root / DIR_WORKFLOW / DIR_SPEC).is_dir():
         return 0
@@ -701,6 +773,15 @@ def main() -> int:
                 pass
         return 0
 
+    queued_paths: list[str] = []
+    if host == ".agents":
+        if not input_data.get("cwd") or root.resolve() != Path(__file__).resolve().parents[2]:
+            return 0
+        queued_paths = _antigravity_paths(root, input_data, tools)
+        if not queued_paths:
+            return 0
+        # Tool filtering already happened when each individual path was queued.
+        input_data = {"session_id": input_data["session_id"], "tool_name": "PreInvocation", "tool_input": {}}
     event_name = input_data.get("hook_event_name")
     tool_name = input_data.get("tool_name", "") or input_data.get("toolName", "")
     if not isinstance(tool_name, str) or not tool_name:
@@ -708,11 +789,38 @@ def main() -> int:
     is_pre_tool_use = event_name == "PreToolUse"
     is_patch_tool = event_name == "PreToolUse" and tool_name == "apply_patch"
     logical_tool = "Edit" if is_patch_tool else tool_name
-    host = Path(__file__).parent.parent.name
+    if host == ".kimi-code":
+        logical_tool = {"ReadFile": "Read", "WriteFile": "Write", "StrReplaceFile": "Edit"}.get(tool_name, "")
     if host == ".gemini":
         if event_name != "AfterTool" or input_data.get("mcp_context"):
             return 0
         logical_tool = {"read_file": "Read", "replace": "Edit", "write_file": "Write"}.get(tool_name, "")
+    if host in (".devin", ".dsh"):
+        logical_tool = {"read": "Read", "edit": "Edit", "write": "Write"}.get(tool_name, "")
+    if host == ".cursor":
+        if event_name != "postToolUse" or tool_name not in ("Read", "Write", "Edit", "StrReplace"):
+            return 0
+        logical_tool = "Edit" if tool_name == "StrReplace" else tool_name
+        input_data["session_id"] = input_data.get("conversation_id") or input_data.get("session_id")
+    if host == "copilot":
+        args = input_data.get("toolArgs")
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                return 0
+        if not isinstance(args, dict):
+            return 0
+        logical_tool = {"view": "Read", "edit": "Edit", "create": "Write"}.get(tool_name, "")
+        input_data["session_id"] = input_data.get("sessionId")
+        input_data["tool_input"] = {"file_path": args.get("path")}
+    if host == ".kiro":
+        if event_name != "PostToolUse":
+            return 0
+        logical_tool = {
+            "read_file": "Read", "fs_write": "Write", "fs_append": "Edit",
+            "str_replace": "Edit", "delete_file": "Edit",
+        }.get(tool_name, "")
     if host == ".factory" and tool_name == "Create":
         logical_tool = "Write"
     if host == ".factory" and tool_name == "ApplyPatch" and event_name == "PostToolUse":
@@ -724,7 +832,7 @@ def main() -> int:
             }}))
         return 0
     # An empty `tools` list is the documented "disable every trigger" switch.
-    if not tools or logical_tool not in tools:
+    if not tools or (not queued_paths and logical_tool not in tools):
         return 0
 
     # snake_case is Claude Code's shape; camelCase keeps parity with the
@@ -745,13 +853,17 @@ def main() -> int:
     except Exception:
         return 0  # matching/decision engine unavailable — degrade to nothing
 
-    if is_patch_tool:
+    if queued_paths:
+        raw_paths = queued_paths
+    elif is_patch_tool:
         command = tool_input.get("command")
         if not isinstance(command, str):
             return 0
         raw_paths = _patch_paths(command)
     else:
         file_path = tool_input.get("file_path")
+        if host in (".cursor", ".devin", ".dsh", ".kiro", ".trae") and not file_path:
+            file_path = tool_input.get("path")
         if not isinstance(file_path, str) or not file_path.strip():
             return 0
         raw_paths = [file_path.strip()]
@@ -873,7 +985,17 @@ def main() -> int:
                 ),
             }
         )
-    output = {"hookSpecificOutput": hook_specific_output}
+    if host == ".kimi-code":
+        print(payload)
+        return 0
+    if host == ".agents":
+        output = {"injectSteps": [{"systemMessage": {"systemMessage": payload}}]}
+    elif host == ".cursor":
+        output = {"additional_context": payload}
+    elif host == "copilot":
+        output = {"additionalContext": payload}
+    else:
+        output = {"hookSpecificOutput": hook_specific_output}
     print(json.dumps(output, ensure_ascii=False))
     return 0
 

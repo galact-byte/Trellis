@@ -205,7 +205,7 @@ channel:
 #   enabled: true                 # false disables injection entirely
 #   max_spec_chars: 9400          # per matched spec file
 #   max_total_chars: 9500         # whole per-event payload; overflow degrades to index lines
-#   refresh_window_seconds: 2700  # touches past this interval re-emit a ticket
+#   refresh_window_seconds: 0  # opt in with a positive interval (seconds)
 #   tools:                        # tool events that trigger injection
 #     - Read
 #     - Edit

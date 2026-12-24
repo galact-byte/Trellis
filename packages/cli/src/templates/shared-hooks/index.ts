@@ -34,7 +34,12 @@ export type SharedHookName =
 export type SharedHookPlatform =
   | "claude"
   | "cursor"
+  | "antigravity"
+  | "devin"
+  | "kimi"
+  | "dsh"
   | "codex"
+  | "kilo"
   | "opencode"
   | "gemini"
   | "qoder"
@@ -45,6 +50,7 @@ export type SharedHookPlatform =
   | "kiro"
   | "trae"
   | "zcode"
+  | "omp"
   | "pi";
 
 /**
@@ -112,7 +118,12 @@ export const SHARED_HOOKS_BY_PLATFORM: Record<
     "inject-subagent-context.py",
     "inject-spec-context.py",
   ],
+  antigravity: ["inject-spec-context.py"],
+  devin: ["inject-spec-context.py"],
+  kimi: ["inject-spec-context.py"],
+  dsh: ["inject-spec-context.py"],
   cursor: [
+    "inject-spec-context.py",
     "session-start.py",
     "inject-shell-session-context.py",
     "inject-subagent-context.py",
@@ -122,7 +133,9 @@ export const SHARED_HOOKS_BY_PLATFORM: Record<
     "inject-subagent-context.py",
     "inject-spec-context.py",
   ],
+  kilo: ["inject-spec-context.py"],
   opencode: ["inject-spec-context.py"],
+  omp: ["inject-spec-context.py"],
   pi: ["inject-spec-context.py"],
   gemini: [
     "inject-subagent-context.py",
@@ -138,7 +151,11 @@ export const SHARED_HOOKS_BY_PLATFORM: Record<
     "inject-shell-session-context.py",
     "inject-workflow-state.py",
   ],
-  copilot: ["inject-workflow-state.py", "inject-subagent-context.py"],
+  copilot: [
+    "inject-workflow-state.py",
+    "inject-subagent-context.py",
+    "inject-spec-context.py",
+  ],
   reasonix: ["inject-subagent-context.py"],
   codebuddy: [
     "inject-spec-context.py",
@@ -155,16 +172,19 @@ export const SHARED_HOOKS_BY_PLATFORM: Record<
     "inject-subagent-context.py",
   ],
   kiro: [
+    "inject-spec-context.py",
     "session-start.py",
     "inject-workflow-state.py",
     "inject-subagent-context.py",
   ],
   trae: [
+    "inject-spec-context.py",
     "session-start.py",
     "inject-shell-session-context.py",
     "inject-workflow-state.py",
   ],
   zcode: [
+    "inject-spec-context.py",
     "session-start.py",
     "inject-shell-session-context.py",
     "inject-workflow-state.py",

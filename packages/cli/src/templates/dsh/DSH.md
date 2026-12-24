@@ -30,6 +30,29 @@ In dsh:
 3. Finish through `trellis-finish-work`, which preserves the required order:
    commit, archive, then journal.
 
+## Optional path-scoped specs
+
+When adding DSH, interactive `trellis init` checks the `tui` profile and offers
+an optional download for recognized npm installations. The default is no;
+`-y` never authorizes installation. This affects all projects using that profile.
+For other profiles, run `dsh plugin --profile <name> add @deepseek-ai/dsh-hooks-claude-code@<dsh-version>`
+with the exact installed DSH version. Installation does not activate the hook.
+
+For a trusted, single-project process, start dsh from the project root with
+this entry in your Cordis composition if the Claude Code bridge is available:
+
+```yaml
+- name: '@deepseek-ai/dsh-hooks-claude-code'
+  config:
+    configPath: ./.dsh/trellis/hooks.json
+```
+
+The bridge reads the config once at startup. The command runs relative to the
+session working directory. Use only that project root; do not share the process
+across workspaces. If the bridge is already configured, merge the PostToolUse
+group into its existing hooks instead. Restart after adding or removing it.
+Without the bridge, use `python .trellis/scripts/get_context.py --mode spec --file <path>`.
+
 ## Companion plugin fallback contract
 
 The Trellis adapter does not install a DSH profile plugin. Before dispatching a
