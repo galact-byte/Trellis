@@ -15,7 +15,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -28,14 +28,9 @@ const TEMPLATE_SCRIPTS = path.resolve(
 
 const DEVELOPER = "tester";
 
-function hasPython(): boolean {
-  try {
-    execFileSync(testPython, ["--version"], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
+const hasPython =
+  spawnSync(testPython, ["--version"], { stdio: "ignore" }).status === 0;
+const developerFiles = new Map<string, Buffer>();
 
 function git(cwd: string, ...args: string[]): string {
   const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
@@ -70,8 +65,14 @@ function stampTrellis(tmp: string): void {
     "session_auto_commit: true\n",
   );
 
-  // Initialize the developer (creates .developer, journal-1.md, index.md with
-  // the auto-update markers) via the real init script.
+  // Reuse only the pristine developer files, never a live repo or journal.
+  const workspace = `.trellis/workspace/${DEVELOPER}`;
+  if (developerFiles.size) {
+    fs.mkdirSync(path.join(tmp, workspace), { recursive: true });
+    for (const [name, bytes] of developerFiles)
+      fs.writeFileSync(path.join(tmp, name), bytes);
+    return;
+  }
   const r = spawnSync(
     testPython,
     [".trellis/scripts/init_developer.py", DEVELOPER],
@@ -79,6 +80,13 @@ function stampTrellis(tmp: string): void {
   );
   if (r.status !== 0) {
     throw new Error(`init_developer failed: ${r.stderr}`);
+  }
+  for (const name of [
+    ".trellis/.developer",
+    `${workspace}/index.md`,
+    `${workspace}/journal-1.md`,
+  ]) {
+    developerFiles.set(name, fs.readFileSync(path.join(tmp, name)));
   }
 }
 
@@ -214,7 +222,7 @@ function repairCommits(repo: string): void {
   fs.rmSync(path.join(repo, ".git", "hooks", "pre-commit"), { force: true });
 }
 
-describe.skipIf(!hasPython())("add_session.py auto-commit", () => {
+describe.skipIf(!hasPython)("add_session.py auto-commit", () => {
   let tmp: string;
 
   beforeEach(() => {
@@ -441,7 +449,7 @@ describe.skipIf(!hasPython())("add_session.py auto-commit", () => {
   });
 });
 
-describe.skipIf(!hasPython())("add_session.py commit evidence (R1)", () => {
+describe.skipIf(!hasPython)("add_session.py commit evidence (R1)", () => {
   let tmp: string;
 
   beforeEach(() => {
@@ -620,7 +628,7 @@ function downgradeToLegacyMarker(
   );
 }
 
-describe.skipIf(!hasPython())("add_session.py fingerprint date rollover", () => {
+describe.skipIf(!hasPython)("add_session.py fingerprint date rollover", () => {
   let tmp: string;
   const TITLE = "rollover run";
   const SUMMARY = "interrupted before the commit";
@@ -715,7 +723,7 @@ describe.skipIf(!hasPython())("add_session.py fingerprint date rollover", () => 
   });
 });
 
-describe.skipIf(!hasPython())("add_session.py retry convergence (R2-R5)", () => {
+describe.skipIf(!hasPython)("add_session.py retry convergence (R2-R5)", () => {
   let tmp: string;
 
   beforeEach(() => {
@@ -936,7 +944,7 @@ describe.skipIf(!hasPython())("add_session.py retry convergence (R2-R5)", () => 
   });
 });
 
-describe.skipIf(!hasPython())("add_session.py session numbering", () => {
+describe.skipIf(!hasPython)("add_session.py session numbering", () => {
   let tmp: string;
 
   beforeEach(() => {
@@ -991,7 +999,7 @@ describe.skipIf(!hasPython())("add_session.py session numbering", () => {
  * not necessarily the git toplevel. Every git path the recorder builds has to
  * be interpreted relative to the Trellis root, not the git root.
  */
-describe.skipIf(!hasPython())("add_session.py with .trellis below the git root", () => {
+describe.skipIf(!hasPython)("add_session.py with .trellis below the git root", () => {
   let outer: string;
   let project: string;
 
@@ -1032,7 +1040,7 @@ describe.skipIf(!hasPython())("add_session.py with .trellis below the git root",
   });
 });
 
-describe.skipIf(!hasPython())("add_session.py outside any git repository", () => {
+describe.skipIf(!hasPython)("add_session.py outside any git repository", () => {
   let project: string;
 
   beforeEach(() => {
