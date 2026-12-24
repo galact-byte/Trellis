@@ -101,7 +101,7 @@ should set the env explicitly inside the test (`process.env.X = "..."` in a
 |-------------|-----------|---------|
 | New pure/utility function | Unit test | Added `compareVersions()` → test boundary values |
 | New platform | Unit (auto-covered by `registry-invariants.test.ts`) | Added opencode → invariants verify consistency |
-| Bug fix | Regression test | Fixed Windows encoding → add to `regression.test.ts` |
+| Bug fix | Regression test | Windows 编码回归 → `regression-session-records.test.ts` |
 | Changed init/update behavior | Integration test | Changed downgrade logic → add/update scenario in `update.integration.test.ts` |
 
 ### Don't need tests
@@ -142,7 +142,8 @@ test/
     update-internals.test.ts   # Unit tests for internal functions
     init.integration.test.ts   # Integration tests for init() command
     update.integration.test.ts # Integration tests for update() command
-  regression.test.ts           # Cross-version regression tests
+  regression-*.test.ts         # 按行为领域划分的跨版本回归测试
+  task-repo-fixture.ts         # 按用例绑定临时仓库的任务测试夹具
 ```
 
 **Rules**:
@@ -340,7 +341,7 @@ it("[beta.10] common/__init__.py has centralized encoding fix", () => {
 
 **Why**: When refactoring moves code between files (e.g., centralizing encoding from individual scripts to `common/__init__.py`), regression tests that check specific strings in specific files will break. The regression is still prevented — just in a different file.
 
-**Prevention**: When refactoring code across files, search `test/regression.test.ts` for references to the affected files and update assertions to match the new location.
+**回归套件维护**：按行为归属选择 `test/regression-*.test.ts`，不要把跨领域用例堆到同一文件。跨文件迁移时检索路径断言和执行脚本，保持每个用例独立创建和清理临时仓库；用 `pnpm exec vitest list test/regression- --json` 对比迁移前后的完整名称及重复次数，另核对跳过条件，再分别运行受影响套件和组合测试。
 
 ### Tautological Input (Test Doesn't Exercise the Code Path)
 

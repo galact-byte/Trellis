@@ -23,6 +23,17 @@
       "enabled": true
     },
     {
+      "name": "trellis-shell-session",
+      "trigger": "PreToolUse",
+      "matcher": "shell",
+      "action": {
+        "type": "command",
+        "command": "{{PYTHON_CMD}} .kiro/hooks/inject-shell-session-context.py"
+      },
+      "timeout": 15,
+      "enabled": true
+    },
+    {
       "name": "trellis-path-specs",
       "trigger": "PostToolUse",
       "matcher": "^(read_file|fs_write|fs_append|str_replace|delete_file)$",

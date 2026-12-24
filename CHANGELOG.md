@@ -1,5 +1,16 @@
 # 更新日志
 
+## 0.11.3（2026-12-25）
+
+修复了 Grok Build 创建任务后无法在下一轮找到当前任务的问题。即使外层终端带有 Codex 的会话信息，Trellis 也会优先使用 Grok 提供的有效会话标识。详见 [#2](https://github.com/galact-byte/Trellis/issues/2)。
+
+- Pi、Oh My Pi 和 OpenCode 在扩展未传入上下文时，可以使用客户端提供的原生会话标识。
+- Cursor、Gemini、Qoder、CodeBuddy、Droid、Trae 和 ZCode 在创建任务时也能关联当前会话。多个窗口同时创建任务时，Trellis 会核对命令参数；无法区分窗口时，不会猜测任务归属。
+- 补充 Antigravity、Devin、Reasonix、Copilot 和 Kiro 的会话钩子。Kimi 需要手动启用可选配置，Kilo 需要宿主提供会话标识。
+- 同一进程向同一 Channel 并发写入时改为排队，减少争抢文件锁导致的发送失败。记录会话时合并 Git 查询，减少等待时间。
+
+已有项目请在升级 CLI 后运行 `trellis update`，检查自定义钩子的合并提示，再重启客户端。使用 `--no-start` 创建任务仍不会自动切换当前任务。
+
 ## 0.11.2（2026-12-23）
 
 Trellis 默认由主代理完成工作。简单检索、读文件和机械修改不再作为并行派发的理由。只有多项工作相互独立、工作量足够且并行收益明显时，才考虑自动并行，默认最多同时派发 3 个子代理。

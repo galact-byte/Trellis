@@ -16,6 +16,7 @@
  * `<name>.ts` adapter and registering it here.
  */
 
+import { sleep } from "../runtime.js";
 import type { ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 
@@ -215,8 +216,4 @@ export function getAdapter(provider: Provider): WorkerAdapter<AdapterCtx> {
     );
   }
   return a as WorkerAdapter<AdapterCtx>;
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
 }

@@ -29,7 +29,20 @@ export function collectKiloTemplates(): Map<string, string> {
     ".kilocode/plugin/trellis-spec.js",
     `import { specPlugin } from "../lib/spec-context.js";
 
-export default { id: "trellis-spec", server: specPlugin(".kilocode") };
+const specs = specPlugin(".kilocode");
+export default {
+  id: "trellis-spec",
+  async server(ctx) {
+    return {
+      ...await specs(ctx),
+      "shell.env": async ({ sessionID }, { env }) => {
+        if (typeof sessionID === "string" && /^[A-Za-z0-9_-]{1,155}$/.test(sessionID) && !env.TRELLIS_CONTEXT_ID) {
+          env.TRELLIS_CONTEXT_ID = "kilo_" + sessionID;
+        }
+      },
+    };
+  },
+};
 `,
   );
   return files;

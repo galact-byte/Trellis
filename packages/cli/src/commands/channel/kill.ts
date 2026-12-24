@@ -1,3 +1,4 @@
+import { pidAlive as alive, sleep } from "./runtime.js";
 import fs from "node:fs";
 
 import { appendEvent } from "./store/events.js";
@@ -139,15 +140,6 @@ async function killLocked(
   cleanupFiles(channelName, opts.as, project);
 }
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function cleanupFiles(
   channelName: string,
   worker: string,
@@ -170,8 +162,4 @@ function cleanupFiles(
       // already gone
     }
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
 }

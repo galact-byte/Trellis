@@ -754,7 +754,7 @@ checklists, no change to sub-agent JSONL curation or its budgets.
 
 ## 12. Tests Required
 
-Unit (python-harness style, driven from vitest like `regression.test.ts`;
+Unit (python-harness style, driven from vitest like `regression-*.test.ts`;
 decision-engine cases import `common/spec_inject.py` directly):
 
 - Glob translation: `*` vs `**` (segment vs cross-segment), `?`, trailing `/`

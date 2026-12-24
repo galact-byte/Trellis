@@ -112,7 +112,7 @@ node .trellis/scripts/python.cjs ./.trellis/scripts/get_context.py --mode phase 
   degrades to a generic "Refer to workflow.md for current step." line —
   intentionally visible so users notice and fix a broken workflow.md.
 
-  INVARIANT (test/regression.test.ts):
+  INVARIANT (test/regression-workflow-templates.test.ts):
     Every workflow-walkthrough step marked `[required · once]` must have a
     matching enforcement line in its phase's [workflow-state:*] block. The
     breadcrumb is the only per-turn channel; if a mandatory step isn't

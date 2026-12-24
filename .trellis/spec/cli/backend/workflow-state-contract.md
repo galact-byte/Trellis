@@ -65,7 +65,7 @@ Both regexes MUST use the `\1` backreference variant — `[workflow-state:([A-Za
 
 **Symptom of drift**: parser would refuse to emit content for a typo'd block (because parser uses `\1`), but stripper would silently consume it from the SessionStart payload (because stripper used the loose form). End result: the AI never sees that content via either channel — silent loss.
 
-**Test invariant**: `test/regression.test.ts` `[strip-breadcrumb] _strip_breadcrumb_tag_blocks only strips matched STATUS pairs` covers the three boundary cases (matched, mismatched, nested orphan) for the strip side. The parser already enforces same-status pairing structurally via `\1`.
+**Test invariant**: `test/regression-workflow-templates.test.ts` `[strip-breadcrumb] _strip_breadcrumb_tag_blocks only strips matched STATUS pairs` covers the three boundary cases (matched, mismatched, nested orphan) for the strip side. The parser already enforces same-status pairing structurally via `\1`.
 
 ---
 
@@ -375,7 +375,7 @@ Which breadcrumbs actually fire in normal flow:
 | `completed` | ❌ DEAD in normal flow | `cmd_archive` writes `status="completed"` and immediately moves the task dir to `archive/`. The session-pointer cleanup in `clear_task_from_sessions` runs before the move, so the resolver loses the pointer in the same call. The block body in workflow.md is preserved for a future status-transition redesign (e.g. an explicit `in_progress → completed` command) but no current code path produces it. |
 | `stale_<source_type>` | ✅ reachable (rare) | Synthesized when the session pointer references a deleted task directory. Emits the generic body via `build_breadcrumb` because no `stale_*` tag is shipped. |
 
-**Test invariant** (`test/regression.test.ts`): workflow-state blocks must
+**Test invariant** (`test/regression-workflow-templates.test.ts`): workflow-state blocks must
 preserve the runtime gates that cannot be recovered from model memory:
 `no_task` triages: small tasks are done directly without a task, larger tasks
 get a Trellis task without a permission question; planning distinguishes

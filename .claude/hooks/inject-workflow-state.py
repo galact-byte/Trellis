@@ -142,6 +142,8 @@ def _detect_platform(input_data: dict) -> str | None:
         return "codebuddy"
     if ".factory" in script_parts:
         return "droid"
+    if Path(sys.argv[0]).parts[-4:-1] == (".github", "copilot", "hooks"):
+        return "copilot"
     if ".kiro" in script_parts:
         return "kiro"
     if ".trae" in script_parts:

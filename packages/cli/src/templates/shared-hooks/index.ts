@@ -72,17 +72,13 @@ export type SharedHookPlatform =
  *   self-loading agent profile.
  * - `inject-shell-session-context.py` — platforms with a hook that fires
  *   *before* a shell command and receives both the session id and the pending
- *   command. That hook is the only channel by which session identity reaches
- *   `task.py`, which runs in the shell child: no platform researched exports a
- *   session id into that child (2026-08-05 audit of 21 platforms). Declaring a
+ *   command. Tickets bridge hosts where shell children cannot reliably read
+ *   the session ID directly from the environment. Declaring a
  *   platform here also requires an entry in its own hook config template —
  *   `shared-hooks.test.ts` fails the build when the two disagree, because a
  *   script on disk that nothing invokes is indistinguishable from success.
- *   Kiro is deliberately absent: its two hook surfaces (CLI agent JSON
- *   `hooks.{agentSpawn,userPromptSubmit}` and IDE `.kiro.hook` `when.type`)
- *   publish no pre-tool trigger, and an unknown key in the agent JSON risks
- *   the whole agent failing to load. Settle it by running Kiro and checking
- *   its hook trigger list before adding it.
+ *   Kiro uses its v1 PreToolUse shell selector. Kimi registration is opt-in
+ *   because its hooks are user-scoped rather than project-scoped.
  * - Kiro supports per-turn + spawn hooks on both surfaces (per the official
  *   docs https://kiro.dev/docs/cli/hooks/): the CLI custom agent declares
  *   `hooks.userPromptSubmit` + `hooks.agentSpawn`, and the IDE declares a
@@ -118,9 +114,9 @@ export const SHARED_HOOKS_BY_PLATFORM: Record<
     "inject-subagent-context.py",
     "inject-spec-context.py",
   ],
-  antigravity: ["inject-spec-context.py"],
-  devin: ["inject-spec-context.py"],
-  kimi: ["inject-spec-context.py"],
+  antigravity: ["inject-spec-context.py", "inject-shell-session-context.py"],
+  devin: ["inject-spec-context.py", "inject-shell-session-context.py"],
+  kimi: ["inject-spec-context.py", "inject-shell-session-context.py"],
   dsh: ["inject-spec-context.py"],
   cursor: [
     "inject-spec-context.py",
@@ -152,11 +148,12 @@ export const SHARED_HOOKS_BY_PLATFORM: Record<
     "inject-workflow-state.py",
   ],
   copilot: [
+    "inject-shell-session-context.py",
     "inject-workflow-state.py",
     "inject-subagent-context.py",
     "inject-spec-context.py",
   ],
-  reasonix: ["inject-subagent-context.py"],
+  reasonix: ["inject-subagent-context.py", "inject-shell-session-context.py"],
   codebuddy: [
     "inject-spec-context.py",
     "session-start.py",
@@ -172,6 +169,7 @@ export const SHARED_HOOKS_BY_PLATFORM: Record<
     "inject-subagent-context.py",
   ],
   kiro: [
+    "inject-shell-session-context.py",
     "inject-spec-context.py",
     "session-start.py",
     "inject-workflow-state.py",

@@ -1,8 +1,24 @@
+import {
+  type FileChange,
+  type ChangeAnalysis,
+  isProtectedPath,
+  analyzeChanges,
+  collectUnchangedFileHashRepairs,
+} from "./update-analysis.js";
+import { applyConfigSectionsAdded } from "./update-config-sections.js";
+import {
+  buildAgentsMdTemplate,
+  buildCopilotInstructionsTemplate,
+} from "./managed-blocks.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import chalk from "chalk";
 import inquirer from "inquirer";
+export {
+  extractConfigSection,
+  applyConfigSectionsAdded,
+} from "./update-config-sections.js";
 
 import { DIR_NAMES, FILE_NAMES, PATHS } from "../constants/paths.js";
 import type { AITool } from "../types/ai-tools.js";
@@ -14,7 +30,6 @@ import {
   getConfigSectionsAddedBetween,
 } from "../migrations/index.js";
 import type {
-  ConfigSectionAdded,
   MigrationItem,
   ClassifiedMigrations,
   MigrationResult,
@@ -29,7 +44,6 @@ import {
   removeHash,
   renameHash,
   computeHash,
-  shouldExcludeFromHash,
 } from "../utils/template-hash.js";
 import { compareVersions } from "../utils/compare-versions.js";
 import { toPosix } from "../utils/posix.js";
@@ -45,13 +59,7 @@ import {
   gitignoreTemplate,
   workflowMdTemplate,
 } from "../templates/trellis/index.js";
-import { agentsMdContent } from "../templates/markdown/index.js";
-import {
-  COPILOT_INSTRUCTIONS_BLOCK_END,
-  COPILOT_INSTRUCTIONS_BLOCK_START,
-  COPILOT_INSTRUCTIONS_PATH,
-  getCopilotInstructions,
-} from "../templates/copilot/index.js";
+import { COPILOT_INSTRUCTIONS_PATH } from "../templates/copilot/index.js";
 
 import {
   ALL_MANAGED_DIRS,
@@ -73,11 +81,7 @@ import {
   type RegistrySource,
 } from "../utils/template-fetcher.js";
 import { loadSpecRegistryConfig } from "../utils/registry-config.js";
-import {
-  cleanupEmptyDirs,
-  TRELLIS_BLOCK_END,
-  TRELLIS_BLOCK_START,
-} from "../utils/managed-paths.js";
+import { cleanupEmptyDirs } from "../utils/managed-paths.js";
 
 export {
   cleanupEmptyDirs,
@@ -94,222 +98,9 @@ export interface UpdateOptions {
   migrate?: boolean;
 }
 
-interface FileChange {
-  path: string;
-  relativePath: string;
-  newContent: string;
-  status: "new" | "unchanged" | "changed";
-}
-
-interface ChangeAnalysis {
-  newFiles: FileChange[];
-  unchangedFiles: FileChange[];
-  autoUpdateFiles: FileChange[]; // Template updated, user didn't modify
-  changedFiles: FileChange[]; // User modified, needs confirmation
-  userDeletedFiles: FileChange[]; // User deleted (hash exists but file missing)
-  protectedPaths: string[];
-}
-
 type ConflictAction = "overwrite" | "skip" | "create-new";
 
 const CLAUDE_SETTINGS_PATH = ".claude/settings.json";
-const LEGACY_UNTRACKED_AGENTS_MD_BLOCK_HASHES = new Set<string>([
-  // v0.5.0-beta.17 and earlier wrote AGENTS.md but did not hash-track it.
-  // This hash is the pristine Trellis-managed block before the Subagents
-  // section was added, so old untouched projects can be updated without a
-  // false "modified by you" conflict.
-  "c1f511b1cfc1902f2147da159f09cc51f380b0c9e341cdb3ac5dea5233f3e307",
-]);
-
-// Paths that should never be touched (true user data)
-// spec/ is user-customized content created during init; update should never modify it
-const PROTECTED_PATHS = [
-  `${DIR_NAMES.WORKFLOW}/${DIR_NAMES.WORKSPACE}`, // workspace/
-  `${DIR_NAMES.WORKFLOW}/${DIR_NAMES.TASKS}`, // tasks/
-  `${DIR_NAMES.WORKFLOW}/${DIR_NAMES.SPEC}`, // spec/
-  `${DIR_NAMES.WORKFLOW}/.developer`,
-  `${DIR_NAMES.WORKFLOW}/.current-task`,
-];
-
-function getManagedBlock(
-  content: string,
-  startMarker: string,
-  endMarker: string,
-): string | null {
-  const start = content.indexOf(startMarker);
-  if (start === -1) {
-    return null;
-  }
-
-  const end = content.indexOf(endMarker, start);
-  if (end === -1) {
-    return null;
-  }
-
-  return content.slice(start, end + endMarker.length);
-}
-
-function getTrellisManagedBlock(content: string): string | null {
-  return getManagedBlock(content, TRELLIS_BLOCK_START, TRELLIS_BLOCK_END);
-}
-
-function replaceManagedBlock(
-  existingContent: string,
-  templateContent: string,
-  startMarker: string,
-  endMarker: string,
-): string | null {
-  const existingStart = existingContent.indexOf(startMarker);
-  if (existingStart === -1) {
-    return null;
-  }
-
-  const existingEnd = existingContent.indexOf(endMarker, existingStart);
-  if (existingEnd === -1) {
-    return null;
-  }
-
-  const templateBlock = getManagedBlock(
-    templateContent,
-    startMarker,
-    endMarker,
-  );
-  if (!templateBlock) {
-    return null;
-  }
-
-  return (
-    existingContent.slice(0, existingStart) +
-    templateBlock +
-    existingContent.slice(existingEnd + endMarker.length)
-  );
-}
-
-function mergeManagedBlockContent(
-  existingContent: string,
-  templateContent: string,
-  startMarker: string,
-  endMarker: string,
-): string {
-  const replaced = replaceManagedBlock(
-    existingContent,
-    templateContent,
-    startMarker,
-    endMarker,
-  );
-  if (replaced !== null) {
-    return replaced;
-  }
-
-  const templateBlock = getManagedBlock(
-    templateContent,
-    startMarker,
-    endMarker,
-  );
-  if (!templateBlock) {
-    return templateContent;
-  }
-
-  const trimmed = existingContent.replace(/\s+$/, "");
-  return `${trimmed}\n\n${templateBlock}\n`;
-}
-
-function buildManagedBlockTemplate(
-  cwd: string,
-  relativePath: string,
-  templateContent: string,
-  startMarker: string,
-  endMarker: string,
-): string {
-  const fullPath = path.join(cwd, ...relativePath.split("/"));
-  if (!fs.existsSync(fullPath)) {
-    return templateContent;
-  }
-
-  const existingContent = fs.readFileSync(fullPath, "utf-8");
-  return mergeManagedBlockContent(
-    existingContent,
-    templateContent,
-    startMarker,
-    endMarker,
-  );
-}
-
-function buildAgentsMdTemplate(cwd: string): string {
-  return buildManagedBlockTemplate(
-    cwd,
-    FILE_NAMES.AGENTS,
-    agentsMdContent,
-    TRELLIS_BLOCK_START,
-    TRELLIS_BLOCK_END,
-  );
-}
-
-function buildCopilotInstructionsTemplate(cwd: string): string {
-  return buildManagedBlockTemplate(
-    cwd,
-    COPILOT_INSTRUCTIONS_PATH,
-    getCopilotInstructions(),
-    COPILOT_INSTRUCTIONS_BLOCK_START,
-    COPILOT_INSTRUCTIONS_BLOCK_END,
-  );
-}
-
-function isKnownUntrackedTemplate(
-  relativePath: string,
-  existingContent: string,
-): boolean {
-  if (relativePath !== FILE_NAMES.AGENTS) {
-    return false;
-  }
-
-  const managedBlock = getTrellisManagedBlock(existingContent);
-  if (!managedBlock) {
-    return false;
-  }
-
-  return LEGACY_UNTRACKED_AGENTS_MD_BLOCK_HASHES.has(computeHash(managedBlock));
-}
-
-function isSafeUntrackedCopilotInstructionsMerge(
-  relativePath: string,
-  existingContent: string,
-  newContent: string,
-): boolean {
-  if (relativePath !== COPILOT_INSTRUCTIONS_PATH) {
-    return false;
-  }
-
-  if (
-    getManagedBlock(
-      existingContent,
-      COPILOT_INSTRUCTIONS_BLOCK_START,
-      COPILOT_INSTRUCTIONS_BLOCK_END,
-    )
-  ) {
-    return false;
-  }
-
-  return (
-    mergeManagedBlockContent(
-      existingContent,
-      getCopilotInstructions(),
-      COPILOT_INSTRUCTIONS_BLOCK_START,
-      COPILOT_INSTRUCTIONS_BLOCK_END,
-    ) === newContent
-  );
-}
-
-/**
- * Check if a path is blocked by PROTECTED_PATHS
- */
-function isProtectedPath(filePath: string): boolean {
-  return PROTECTED_PATHS.some(
-    (pp) =>
-      filePath === pp || filePath.startsWith(pp.endsWith("/") ? pp : pp + "/"),
-  );
-}
-
 const LEGACY_PI_HOOK = ".pi/hooks/inject-spec-context.py";
 const PI_HOOK = ".pi/extensions/trellis/hooks/inject-spec-context.py";
 const PI_ENTRY = ".pi/extensions/trellis/index.ts";
@@ -763,110 +554,6 @@ export function loadUpdateSkipPaths(cwd: string): string[] {
 }
 
 /**
- * Extract a "section" from a config.yaml-style template by sectionHeading.
- *
- * A section is delimited by `#---...---` separator lines (the same pattern
- * used in the bundled `config.yaml` template). The first line inside the
- * separator block whose `# ` content matches `sectionHeading` identifies the
- * section; the section spans from that opening separator block through the
- * line preceding the next `#---` separator block (or EOF).
- *
- * Returns the extracted text including its leading separator block, or `null`
- * when no matching section is found.
- *
- * @internal Exported for testing only.
- */
-export function extractConfigSection(
-  template: string,
-  sectionHeading: string,
-): string | null {
-  const lines = template.split("\n");
-  const isSeparator = (line: string): boolean =>
-    /^#-{3,}\s*$/.test(line.trimEnd());
-
-  for (let i = 0; i < lines.length; i++) {
-    if (!isSeparator(lines[i])) continue;
-    // Look ahead for `# <heading>` then another separator that closes the
-    // heading block.
-    const headingLine = lines[i + 1];
-    const closingSeparator = lines[i + 2];
-    if (headingLine === undefined || closingSeparator === undefined) continue;
-    if (!headingLine.startsWith("# ")) continue;
-    if (!isSeparator(closingSeparator)) continue;
-    if (headingLine.slice(2).trim() !== sectionHeading) continue;
-
-    // Section starts at i; find the next separator block to bound it.
-    let end = lines.length;
-    for (let j = i + 3; j < lines.length; j++) {
-      if (isSeparator(lines[j])) {
-        end = j;
-        break;
-      }
-    }
-    return lines.slice(i, end).join("\n").replace(/\n+$/, "");
-  }
-  return null;
-}
-
-/**
- * Apply additive config.yaml sections introduced between two versions.
- *
- * Walks the supplied entries, dedupes by `file+sentinel`, and for each unique
- * entry: if the user file exists and lacks the sentinel, extracts the named
- * section from `templateContent` and appends it. Idempotent — re-running the
- * step on a file that already contains the sentinel is a no-op.
- *
- * @internal Exported for testing only.
- */
-export function applyConfigSectionsAdded(
-  entries: ConfigSectionAdded[],
-  cwd: string,
-  bundledTemplates: Map<string, string>,
-): { appended: number } {
-  const seen = new Set<string>();
-  let appended = 0;
-
-  for (const entry of entries) {
-    const dedupeKey = `${entry.file}::${entry.sentinel}`;
-    if (seen.has(dedupeKey)) continue;
-    seen.add(dedupeKey);
-
-    const targetPath = path.join(cwd, entry.file);
-    if (!fs.existsSync(targetPath)) continue;
-
-    let userContent: string;
-    try {
-      userContent = fs.readFileSync(targetPath, "utf-8");
-    } catch {
-      continue;
-    }
-    if (userContent.includes(entry.sentinel)) continue;
-
-    const template = bundledTemplates.get(entry.file);
-    if (!template) continue;
-
-    const section = extractConfigSection(template, entry.sectionHeading);
-    if (!section) continue;
-
-    const separator = userContent.endsWith("\n") ? "\n" : "\n\n";
-    const newContent = userContent + separator + section + "\n";
-    try {
-      fs.writeFileSync(targetPath, newContent);
-    } catch {
-      continue;
-    }
-    console.log(
-      chalk.green(
-        `  + Added config section "${entry.sectionHeading}" to ${entry.file}`,
-      ),
-    );
-    appended++;
-  }
-
-  return { appended };
-}
-
-/**
  * Collect all template files that should be managed by update
  * Only collects templates for platforms that are already configured (have directories)
  */
@@ -1171,143 +858,6 @@ async function collectTemplateFiles(
           files.delete(filePath);
         }
       }
-    }
-  }
-
-  return files;
-}
-
-/**
- * Analyze changes between current files and templates
- *
- * Uses hash tracking to distinguish between:
- * - User didn't modify + template same = skip (unchangedFiles)
- * - User didn't modify + template updated = auto-update (autoUpdateFiles)
- * - User modified = needs confirmation (changedFiles)
- */
-function analyzeChanges(
-  cwd: string,
-  hashes: TemplateHashes,
-  templates: Map<string, string>,
-): ChangeAnalysis {
-  const result: ChangeAnalysis = {
-    newFiles: [],
-    unchangedFiles: [],
-    autoUpdateFiles: [],
-    changedFiles: [],
-    userDeletedFiles: [],
-    protectedPaths: PROTECTED_PATHS,
-  };
-
-  for (const [relativePath, newContent] of templates) {
-    const fullPath = path.join(cwd, relativePath);
-    const exists = fs.existsSync(fullPath);
-
-    const change: FileChange = {
-      path: fullPath,
-      relativePath,
-      newContent,
-      status: "new",
-    };
-
-    if (!exists) {
-      const storedHash = hashes[relativePath];
-      if (storedHash) {
-        // Previously installed but user deleted — respect deletion
-        result.userDeletedFiles.push(change);
-      } else {
-        change.status = "new";
-        result.newFiles.push(change);
-      }
-    } else {
-      const existingContent = fs.readFileSync(fullPath, "utf-8");
-      if (existingContent === newContent) {
-        // Content same as template - already up to date
-        change.status = "unchanged";
-        result.unchangedFiles.push(change);
-      } else {
-        // Content differs - check if user modified or template updated
-        const storedHash = hashes[relativePath];
-        const currentHash = computeHash(existingContent);
-
-        if (
-          (storedHash && storedHash === currentHash) ||
-          (!storedHash &&
-            isKnownUntrackedTemplate(relativePath, existingContent)) ||
-          (!storedHash &&
-            isSafeUntrackedCopilotInstructionsMerge(
-              relativePath,
-              existingContent,
-              newContent,
-            ))
-        ) {
-          // Either the tracked hash matches, or this is a known pristine template
-          // from before the path was hash-tracked. Safe to auto-update.
-          change.status = "changed";
-          result.autoUpdateFiles.push(change);
-        } else {
-          // Hash differs (or no stored hash) - user modified the file
-          // Needs confirmation
-          change.status = "changed";
-          result.changedFiles.push(change);
-        }
-      }
-    }
-  }
-
-  return result;
-}
-
-/**
- * Receipt entries that are wrong or missing for a file that is already
- * byte-identical to its template.
- *
- * Nothing else repairs these. `analyzeChanges` classifies such a file
- * `unchanged`, and the write-back draws only from `newFiles`,
- * `autoUpdateFiles` and overwritten `changedFiles` — so a poisoned or absent
- * entry beside a pristine file survives every subsequent `trellis update`,
- * however many times it is run. Identical template content across versions is
- * not what saves such an entry from going stale; it is precisely what freezes
- * it, because the file never leaves the `unchanged` bucket.
- *
- * Recording the template's hash here cannot bless a local edit. Membership in
- * `unchangedFiles` means the file on disk already *is* the template, byte for
- * byte, so the value written is the one a correct receipt would already hold.
- * A genuinely customized file differs from its template, lands in
- * `changedFiles`, and is never seen by this function.
- *
- * That also leaves the mixed-ownership paths — `AGENTS.md`,
- * `.github/copilot-instructions.md`, `.trellis/config.yaml` — free to differ
- * from their recorded hash, which for them is the correct state: once the
- * repository has appended its own content they are no longer `unchanged`.
- */
-function collectUnchangedFileHashRepairs(
-  changes: ChangeAnalysis,
-  hashes: TemplateHashes,
-): Map<string, string> {
-  const files = new Map<string, string>();
-
-  for (const file of changes.unchangedFiles) {
-    const key = toPosix(file.relativePath);
-    const recorded = hashes[key];
-
-    if (recorded === undefined) {
-      // A missing entry is only an omission for a path the receipt is meant
-      // to carry. `EXCLUDE_FROM_HASH` holds paths deliberately left out —
-      // `.trellis/.gitignore` among them — and adding those here would put
-      // this path in disagreement with `initializeHashes` about what the
-      // receipt tracks at all.
-      if (!shouldExcludeFromHash(key)) {
-        files.set(key, file.newContent);
-      }
-      continue;
-    }
-
-    // An entry that already exists and disagrees with the file is repaired
-    // whatever the path: a wrong value is strictly worse than an absent one,
-    // because it reads as a real local modification.
-    if (recorded !== computeHash(file.newContent)) {
-      files.set(key, file.newContent);
     }
   }
 

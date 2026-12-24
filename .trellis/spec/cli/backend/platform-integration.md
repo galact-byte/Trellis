@@ -11,7 +11,7 @@ paths:
   - packages/cli/test/templates/**
   - packages/cli/test/configurators/platforms.test.ts
   - packages/cli/test/commands/init.integration.test.ts
-  - packages/cli/test/regression.test.ts
+  - packages/cli/test/regression-*.test.ts
   - packages/cli/scripts/copy-templates.js
   - README.md
   - .gitignore
@@ -422,10 +422,11 @@ Context-key precedence, as implemented in `active_task.py:resolve_context_key`
    the resolver detected (`_iter_env_keys` filters by platform name, so ZCode's
    entry cannot fire in a Claude session). Session names are tried first, then
    conversation names, then transcript names (`active_task.py:294-322`).
-8. A short-lived shell ticket, checked **last** and **not** gated on platform
-   name (`active_task.py:537-540`) — see "Shell-ticket bridge" below. Last on
-   purpose: a platform that genuinely exports identity into the shell outranks
-   a ticket written on its behalf.
+8. A short-lived shell ticket, independent of platform name. Multiple matching
+   identities must degrade, not fall through to a parent session.
+9. Only when there is no matching ticket, an unscoped shell or Pi may use
+   `PI_SESSION_ID`. Grok Build 1.0.116 instead uses `GROK_AGENT=1` together
+   with `GROK_SESSION_ID` at step 7 (issue #2).
 
 The env tables live at `active_task.py:59-134`. Do not add a name to them by
 analogy with a neighbour: a 2026-08-05 audit of all 21 platforms found 12 of
@@ -479,14 +480,14 @@ forms.
 > `OPENCODE_RUN_ID` nor `PROCESS_ROLE`, and 1.18.13's source has zero hits.
 > Python purged it on 2026-08-05 (`PURGED_ENV_NAMES`); the JS resolver's branch
 > went on 2026-08-06. Both sides are now test-locked to ignore it
-> (`regression.test.ts` "task.py start ignores OPENCODE_RUN_ID" and "OpenCode
+> (`regression-session-identity.test.ts` "task.py start ignores OPENCODE_RUN_ID" and "OpenCode
 > resolver ignores OPENCODE_RUN_ID and uses the plugin sessionID"). The one
 > place it ever fired was a stray host-shell export hijacking a resolver, which
 > is why `test/setup.ts` had to scrub it. Do not treat it as a precedent for
 > adding env names.
 
-Pi Agent exposes its real session identity through the extension context, not
-through ordinary Bash environment. The generated `.pi/extensions/trellis/index.ts`
+Pi Agent exposes session identity through the extension context and, in newer
+Bash and PowerShell tools, through `PI_SESSION_ID` unless disabled. The generated `.pi/extensions/trellis/index.ts`
 extension must read `ctx.sessionManager.getSessionId()`, derive the same
 `pi_<session-id>` context key for context injection and sub-agent launches, and
 prefix Bash tool calls in `tool_call` with
@@ -506,11 +507,9 @@ for later Bash tool calls in the same conversation. OpenCode is also special:
 there is no env-file bridge, so the JS plugin must prefix Bash tool commands
 with a shell-aware `TRELLIS_CONTEXT_ID` assignment using plugin session identity
 before execution; on Windows, this must be shell-dialect-aware rather than a
-plain `process.platform === "win32"` check. **No researched platform has a
-reliable command-env bridge** — that is the general finding, not a Cursor
-quirk — so every hook-capable platform with a pre-shell event gets the shell
-ticket instead (see below). Without one of these session signals, `task.py
-start` must fail with a clear session identity hint and must not write
+plain `process.platform === "win32"` check. Hosts without a reliable command-env
+bridge can use a pre-shell ticket (see below). Without a session signal,
+`task.py start` must report degraded mode and must not write
 `.trellis/.current-task`.
 Pi is extension-backed rather than Python-hook-backed: `tool_call` must mutate
 `event.input.command` before Bash execution, and the custom `trellis_subagent` tool must
@@ -518,17 +517,11 @@ spawn child `pi` processes with `TRELLIS_CONTEXT_ID` in `env`.
 
 #### Shell-ticket bridge (platform-neutral)
 
-The premise: no researched platform exports a session id into its shell tool's
-child process, but every hook-capable one puts that id on hook stdin. So a hook
+Some platforms expose identity only on hook stdin. A hook
 registered on the host's pre-shell event writes a short-lived ticket, and
 `task.py` reads it back.
 
-`inject-shell-session-context.py` is that writer. It ships to **cursor, gemini,
-qoder, codebuddy, droid, trae, zcode** (`shared-hooks/index.ts:106-145`) — not
-Cursor alone — and is registered on whichever pre-shell event the host offers:
-Cursor's `beforeShellExecution`, Claude-shaped `PreToolUse`, or Gemini's
-`BeforeTool`. Kiro is deliberately absent; the reason is in the declaration
-comment.
+`inject-shell-session-context.py` 按 `SHARED_HOOKS_BY_PLATFORM` 分发。Cursor、Gemini、Qoder、CodeBuddy、Droid、Trae、ZCode、Antigravity、Devin、Copilot、Kiro、Reasonix 使用项目钩子。Kimi 仅生成可选用户配置示例，执行时必须核对工作区归属。Kilo 通过插件的 `shell.env` 接收 `sessionID`，未触发该事件的执行路径不能假定有身份。
 
 The current ticket directory is `.trellis/.runtime/shell-tickets/`.
 `cursor-shell/` is the pre-0.6.13 name from when the bridge was Cursor-only —
@@ -726,7 +719,7 @@ If Trellis project itself should support the new platform:
 | `test/configurators/platforms.test.ts`   | Detection test: `getConfiguredPlatforms` recognizes tracked Trellis templates but ignores native platform directories. Content test: `configurePlatform` writes the expected paths, no compiled artifacts. **The `configure` ⟷ `collectTemplates` parity assertions are registry-wide and cover a new platform automatically — do not copy them per platform** |
 | `test/commands/init.integration.test.ts` | Init test: `init({ {platform}: true })` creates correct directory. Negative assertions: add `.{configDir}` checks to existing platform tests                                                                            |
 | `test/templates/extract.test.ts`         | `get{Platform}TemplatePath()` returns existing dir. `get{Platform}SourcePath()` deprecated alias equals template path                                                                                                   |
-| `test/regression.test.ts`                | Platform registration: `AI_TOOLS.{platform}` exists with correct `configDir`. cli_adapter: `commonCliAdapter` contains `"{platform}"` and `".{configDir}"`. Update `withTracking` list if `collectTemplates` is defined |
+| `test/regression-platforms.test.ts`      | Platform registration: `AI_TOOLS.{platform}` exists with correct `configDir`. cli_adapter: `commonCliAdapter` contains `"{platform}"` and `".{configDir}"`. Update `withTracking` list if `collectTemplates` is defined |
 
 For extension-backed platforms like Pi Agent, add explicit regression coverage that no Python hook files are installed under the platform config directory and that the generated extension exposes the required sub-agent and hook-equivalent event surface.
 
@@ -1257,7 +1250,7 @@ Sub-agents on class-2 platforms run as **separate sessions** with their own sess
 2. **`task.py current --source`** — secondary. Resolves via the session-scoped runtime store. Returns `Source: session:<key>` on a precise match, or `Source: session-fallback:<key>` when the runtime contains exactly one session file (single-window inference; see `_resolve_single_session_fallback` in `active_task.py`). Returns nothing when ≥2 session files exist — refuses to guess across windows so 04-21's multi-session isolation contract holds.
 3. **Ask the user** — terminal fallback when both above yield nothing.
 
-When changing the prelude, the dispatch protocol, or the `session-fallback` semantics, all three layers must stay aligned. `regression.test.ts > [issue-225]` and `regression.test.ts > [session-fallback]` are the contract tests; `templates/trellis.test.ts > [issue-225]` asserts the workflow.md breadcrumb still carries the protocol. Manual e2e runbook lives in the historical task `.trellis/tasks/<archive>/05-04-fix-codex-subagent-missing-active-task/manual-verify.md`.
+When changing the prelude, the dispatch protocol, or the `session-fallback` semantics, all three layers must stay aligned. `regression-agent-templates.test.ts > [issue-225]` and `regression-session-fallback.test.ts > [session-fallback]` are the contract tests; `templates/trellis.test.ts > [issue-225]` asserts the workflow.md breadcrumb still carries the protocol. Manual e2e runbook lives in the historical task `.trellis/tasks/<archive>/05-04-fix-codex-subagent-missing-active-task/manual-verify.md`.
 
 ### Class-3 — Extension-backed (2 platforms)
 
@@ -1895,7 +1888,7 @@ def _build_first_reply_notice(update_hint: str | None) -> str
 
 #### 6. Tests Required
 
-- `regression.test.ts` `[session-update-hint]`: assert the hint line appears between head and tail when a newer version is available. Assertion point is the rendered payload string, not `get_update_hint`'s return value.
+- `regression-claude-session.test.ts` `[session-update-hint]`: assert the hint line appears between head and tail when a newer version is available. Assertion point is the rendered payload string, not `get_update_hint`'s return value.
 - Assert byte-identity of the notice against `FIRST_REPLY_NOTICE` when no hint exists.
 - Assert a failing or hanging `trellis` CLI leaves the payload untouched **and** leaves the check for the next session (covered by "[session-update-hint] a failing or hanging trellis CLI stays silent and leaves the check for the next session").
 - Assert the marker filename derives from the passed context key, not from `TERM_SESSION_ID`, when both are present.

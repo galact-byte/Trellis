@@ -138,7 +138,7 @@ describe("shared-hooks capability table", () => {
           ([filePath, content]) =>
             !filePath.endsWith(hook) &&
             !filePath.endsWith(".md") &&
-            content.includes(`hooks/${hook}`),
+            content.includes(platform === "kimi" ? `.kimi-code/trellis/${hook}` : `hooks/${hook}`),
         )
         .map(([filePath]) => filePath);
     }
@@ -180,6 +180,7 @@ describe("shared-hooks capability table", () => {
     // the same trio as other agent-capable push-based platforms.
     expect([...SHARED_HOOKS_BY_PLATFORM.kiro].sort()).toEqual(
       [
+        "inject-shell-session-context.py",
         "inject-spec-context.py",
         "inject-subagent-context.py",
         "inject-workflow-state.py",

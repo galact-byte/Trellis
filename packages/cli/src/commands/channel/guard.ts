@@ -12,6 +12,7 @@
  * sends OS signals through pid files.
  */
 
+import { pidAlive } from "./runtime.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -429,15 +430,6 @@ function readPid(p: string): number | undefined {
     return Number.isFinite(n) && n > 0 ? n : undefined;
   } catch {
     return undefined;
-  }
-}
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
   }
 }
 

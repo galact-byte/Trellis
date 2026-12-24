@@ -6,6 +6,7 @@
  * cleanup matching criteria.
  */
 
+import { pidAlive, sleep } from "./runtime.js";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -236,17 +237,4 @@ async function killLiveWorkers(dir: string): Promise<void> {
       }
     }
   }
-}
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
 }

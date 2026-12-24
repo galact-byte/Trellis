@@ -88,7 +88,7 @@ function readConfiguredFile(root: string, relativePath: string): string {
  *
  * `.claude/hooks/statusline.py` is written only by
  * `trellis init --with-statusline`. Keeping it out of `collectTemplates` is
- * intentional and separately locked by regression.test.ts
+ * intentional and separately locked by regression-migrations.test.ts
  * "[statusline-opt-in] statusline.py is not in claude's collected templates":
  * `analyzeChanges()` classifies a collected-but-absent file as a new file and
  * would force-install the statusline onto projects that opted out.
@@ -282,6 +282,12 @@ describe("platform parity", () => {
       const entry = path.join(root, ".kilocode/plugin/trellis-spec.js");
       const { default: plugin } = await import(entry);
       const hooks = await plugin.server({ directory: root });
+      const shell = { env: { OTHER: "keep" } };
+      await hooks["shell.env"]({ sessionID: "ses_window" }, shell);
+      expect(shell.env).toEqual({ OTHER: "keep", TRELLIS_CONTEXT_ID: "kilo_ses_window" });
+      const empty = { env: {} };
+      await hooks["shell.env"]({}, empty);
+      expect(empty.env).toEqual({});
       expect(hooks["tool.execute.before"]).toBeTypeOf("function");
       expect(hooks["tool.execute.after"]).toBeTypeOf("function");
       expect(hooks["experimental.chat.messages.transform"]).toBeTypeOf(
@@ -336,6 +342,10 @@ describe("platform parity", () => {
         const registration = new Map(files).get(optional);
         expect(registration).toContain("PostToolUse");
         expect(registration).toContain("inject-spec-context.py");
+        if (id === "kimi") {
+          expect(registration).toContain('event = "PreToolUse"');
+          expect(registration).toContain("inject-shell-session-context.py");
+        }
         if (id === "dsh")
           expect(
             JSON.parse(registration ?? "{}").hooks.PostToolUse,

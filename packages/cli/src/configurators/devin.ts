@@ -22,6 +22,18 @@ export function collectDevinTemplates(): Map<string, string> {
   }
   const command = "{{PYTHON_CMD}} .devin/hooks/inject-spec-context.py";
   const config = {
+    PreToolUse: [
+      {
+        matcher: "^exec$",
+        hooks: [
+          {
+            type: "command",
+            command:
+              "{{PYTHON_CMD}} .devin/hooks/inject-shell-session-context.py",
+          },
+        ],
+      },
+    ],
     PostToolUse: [
       { matcher: "^(read|edit|write)$", hooks: [{ type: "command", command }] },
     ],

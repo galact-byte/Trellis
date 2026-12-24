@@ -70,7 +70,7 @@ specs described this pair with three different rules and none named a test.
 
 ### 2. Signatures
 
-No API — the contract is a test, `regression.test.ts` → `describe("regression:
+No API — the contract is a test, `regression-scripts.test.ts` → `describe("regression:
 .trellis/scripts stays byte-identical to templates/trellis/scripts")`.
 
 ```ts
@@ -564,12 +564,9 @@ for session/window scoped task state:
 4. If a session task exists but the task directory is stale, return stale
    session state.
 
-The env branch is the exception, not a peer alternative. The 2026-08-05 audit
-of the then-current 21 platforms found no researched platform exporting a
-session id into a shell child (`inject-shell-session-context.py:3-8`,
-`active_task.py:59-64`), so for most platforms the ticket — checked *last* — is
-the path that actually fires. DSH is the later verified exception: its managed
-shell exports `DSH_SESSION_ID`.
+Shell identity is host-specific. DSH and Grok expose managed session IDs.
+The Pi extension's explicit context takes precedence over Pi's native shell
+fallback. A hook-only host can instead issue a ticket for the pending command.
 
 | Function | Purpose |
 |----------|---------|
@@ -686,8 +683,8 @@ a `.current-task` fallback or a Python hook directory.
   Only names that appear in `active_task.py`'s env tables, **for the platform
   the resolver detected**, can produce a filename this way. Twelve names were
   removed on 2026-08-05 as names no vendor ever set (`CODEX_SESSION_ID`,
-  `CURSOR_SESSION_ID`, `OPENCODE_RUN_ID`, `PI_SESSION_ID` … — the full list is
-  `PURGED_ENV_NAMES` in `regression.test.ts`) and resolve nothing for the
+  `CURSOR_SESSION_ID`, `OPENCODE_RUN_ID`, `PI_SESSIONID` … — the full list is
+  `PURGED_ENV_NAMES` in `regression-session-identity.test.ts`) and resolve nothing for the
   platform they were removed from. Platform scoping matters here:
   `CLAUDE_SESSION_ID` was deleted from the **claude** entry but survives as
   ZCode's second-choice fallback, so it still resolves in a zcode-detected
@@ -877,15 +874,10 @@ Deletion ownership follows the resolver result and never guesses another file.
 
 ##### 1. Scope / Trigger
 
-Cross-layer contract: session identity has to cross from a hook process (which
-has it) into a shell child (which does not). This is now the primary identity
-path for seven platforms, and it was written down nowhere as a general rule —
-only as "what Cursor does".
+当 Shell 子进程不能可靠取得会话标识时，执行前钩子通过短期票据传递身份。平台注册表见 `shared-hooks/index.ts`。
 
-The premise, from a 2026-08-05 audit of all 21 platforms: **no researched
-platform exports a session id into its shell tool's child process, but every
-hook-capable one puts that id on hook stdin.** So the hook that fires just
-before a shell command writes a ticket, and `task.py` reads it back.
+When a host supplies identity on hook stdin but not to shell children, the
+pre-shell hook writes a ticket and `task.py` reads it back.
 
 ##### 2. Signatures
 
@@ -908,8 +900,7 @@ pre-shell event the host publishes: Cursor's `beforeShellExecution`,
 Claude-shaped `PreToolUse`, Gemini's `BeforeTool`. `_pending_shell_command` is
 the only place that knows about payload variation — it reads `command` at the
 top level (shell-execution shape) or `tool_input.command` / `toolInput.command`
-(tool-call shape). It is an ordered fallback, not a platform switch; a fourth
-shape extends the same function.
+(tool-call shape). 另支持 `toolArgs.command`（对象或 JSON 字符串）及 Antigravity `run_command` 的 `toolCall.args.CommandLine`。
 
 **Response envelope.** A shell-execution host gets `{"permission": "allow"}` back
 so Cursor does not re-prompt for a command Trellis itself asked for. Tool-call
@@ -935,14 +926,15 @@ but Cursor.
 1. Fresh — within `SHELL_TICKET_TTL_SECONDS` (30 s).
 2. Written for this repo — the ticket's `cwd` resolves inside `repo_root`.
 3. The `task.py` subcommand now running matches one the ticket recorded (only
-   `start` / `current` / `finish` are ticketed at all).
+   `create` / `start` / `current` / `finish` are ticketed). For `create`, match
+   `argv_sha256` over NUL-separated UTF-8 arguments after the verb. Do not
+   persist the creation command or issue a ticket for `create --no-start`.
 4. **Exactly one** matching context key across all ticket dirs. Two concurrent
    windows therefore both degrade rather than one inheriting the other's
    pointer.
 
-**Ordering.** The ticket is checked **last**, after the env tables, and is not
-gated on platform name (`active_task.py:505-508`). A platform that genuinely
-exports identity into the shell outranks a ticket written on its behalf.
+**Ordering.** Tickets follow the env tables and are independent of platform
+name. A matching ticket or ambiguity rules out the inherited Pi fallback.
 
 **Two directories are read, one is written.** `shell-tickets/` is current;
 `cursor-shell/` is the pre-0.6.13 name from when the bridge was Cursor-only. It
@@ -960,7 +952,7 @@ for.
 | `TRELLIS_HOOKS=0` or `TRELLIS_DISABLE_HOOKS=1` | Hook exits 0, writes nothing |
 | stdin is not JSON, or not an object | Treated as `{}`; no command found; no-op |
 | Payload has no recognizable command | `("", None)` → `main()` no-ops |
-| Command contains no `task.py start/current/finish` | No ticket written |
+| Command contains no `task.py create/start/current/finish` | No ticket written |
 | `shlex.split` raises on an unbalanced quote | No subcommands → no ticket |
 | Hook payload carries no session/conversation/transcript id | No context key → no ticket |
 | Ticket older than 30 s | Rejected on read; also unlinked by the next write's sweep |
@@ -1008,8 +1000,7 @@ Accept a ticket on its merits — fresh, right repo, right subcommand — and le
 
 ##### 1. Scope / Trigger
 
-Env wiring: `active_task.py`'s three env tables are the only place Trellis
-claims a vendor sets a particular variable. On 2026-08-05 an audit of all 21
+Env wiring: see `active_task.py`'s three env tables and Pi shell fallback. On 2026-08-05 an audit of all 21
 platforms deleted **12 of the 21 declared names** — none had ever existed on any
 platform. They had been pattern-guessed from a `<PLATFORM>_SESSION_ID` shape no
 vendor agreed to, and the uniformity of the table was their only "evidence".
@@ -1043,7 +1034,7 @@ grades:
 | unchecked | Never researched | Say so explicitly |
 
 - **Do not add a name by analogy with a neighbour.** Table uniformity is not evidence.
-- **A platform with no verified name belongs in no table.** It resolves through `TRELLIS_CONTEXT_ID` or its hook/plugin bridge, and that is a working configuration — Grok, Kimi, OpenCode and Pi all live there.
+- **A platform with no verified name belongs in no table.** It resolves through `TRELLIS_CONTEXT_ID` or its hook/plugin bridge, and that is a working configuration — for example, Kimi and OpenCode.
 - **Do not delete an UNVERIFIED name to tidy up.** Absence of evidence is not evidence of absence, and removing a live name breaks that platform silently. Either run the probe or leave it.
 - `_ENV_TRANSCRIPT_KEYS` is the *unchecked* table. The 2026-08-05 audit covered the session table only, so do not infer its entries are real **or** fake from that work.
 
@@ -1056,14 +1047,15 @@ grades:
 | Name is unset or whitespace | Falls through to the next name, then the next table, then the shell ticket |
 | Name was never real (the removed twelve) | Resolves nothing; the platform degrades with "Session identity not available" |
 
-`regression.test.ts` `PURGED_ENV_NAMES` locks the twelve deleted pairs: setting
+`regression-session-identity.test.ts` `PURGED_ENV_NAMES` locks the twelve deleted pairs: setting
 any of them must resolve **no** context key for its platform.
 
 ##### 5. Good / Base / Bad Cases
 
 - **Good** — Snow. `sessionIdentityEnv.ts` exports `SNOW_SESSION_ID` into hook, terminal and sub-agent children, and names Trellis in its source header. Verified by reading the vendor's source; the comment says so.
 - **Base** — Kiro. `KIRO_SESSION_ID` is absent from the official docs, but three independent third-party tools key agent detection on it. Kept, marked UNVERIFIED, with the settling probe written down (`env | grep KIRO` from a Kiro shell-tool call).
-- **Bad** — the removed `PI_SESSION_ID` / `PI_SESSIONID`. Pi builds its bash env as `{...process.env, PATH}` only; no `PI_*` session var exists anywhere. The entry looked like the others and worked never.
+- OpenCode 2.6.7 提供 `OPENCODE_SESSION_ID`；OMP 19.8.14 仅在 `OMP_BASH_SESSION` 的 `<id>@<pid>` 与 `PI_SESSION_ID` 一致时识别为 OMP。二者均作为兜底，不能覆盖显式身份或票据冲突。
+- **Verified updates** — Grok Build 1.0.116 supplies `GROK_SESSION_ID` with `GROK_AGENT=1` (issue #2). Pi's `docs/extensions.md` and `resolveSpawnContext` confirm `PI_SESSION_ID` in Bash/PowerShell. This supersedes the 2026-08-05 Pi finding for that spelling only; `PI_SESSIONID` remains unsupported.
 
 ##### 6. Tests Required
 
@@ -1136,7 +1128,7 @@ def _last_context_key_export(env_file: str) -> str | None   # :302
 
 ##### 6. Tests Required
 
-`regression.test.ts` `[env-file-dedup]`, five cases: repeated same key appends once; a changed key appends again; switching back to an earlier key re-appends (this is the one a contains-check fails); an unwritable or unreadable file is a silent no-op; a non-UTF-8 file does not break SessionStart. Assertion point is the file's line count and its **last** line, not set membership.
+`regression-claude-session.test.ts` `[env-file-dedup]`, five cases: repeated same key appends once; a changed key appends again; switching back to an earlier key re-appends (this is the one a contains-check fails); an unwritable or unreadable file is a silent no-op; a non-UTF-8 file does not break SessionStart. Assertion point is the file's line count and its **last** line, not set membership.
 
 ##### 7. Wrong vs Correct
 
@@ -2329,7 +2321,7 @@ nothing from the package, because hooks copy it out as a single standalone
 file, while `config.py` depends on `paths.py`. The two modules previously
 carried byte-equivalent copies of all five parser functions with only
 `config.py`'s under test — a drift hazard with no upside. A second copy is a
-regression, and `regression.test.ts` asserts `config.py` has none.
+regression, and `regression-yaml.test.ts` asserts `config.py` has none.
 
 ### Supported YAML subset, and what happens outside it
 

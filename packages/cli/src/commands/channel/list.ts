@@ -5,6 +5,7 @@
  * Sorted by most recent activity first.
  */
 
+import { pidAlive } from "./runtime.js";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -198,15 +199,6 @@ function summarize(name: string, project: string): ChannelSummary | null {
     totalEvents,
     ephemeral: firstEvent?.ephemeral === true,
   };
-}
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function printTable(rows: ChannelSummary[]): void {

@@ -9,6 +9,7 @@
  * read/write helpers stay private to this module.
  */
 
+import { sleep } from "../runtime.js";
 import type { ChildProcessByStdio } from "node:child_process";
 import fs from "node:fs";
 import type { Readable, Writable } from "node:stream";
@@ -196,8 +197,4 @@ function writeInboxCursor(
   } catch {
     // ignore — cursor is best-effort; worst case we replay a message
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
 }

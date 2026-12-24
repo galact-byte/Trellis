@@ -59,16 +59,56 @@ export function releaseLock(lockFile: string): void {
   }
 }
 
+// Each tail resolves only after every earlier writer has left the file lock.
+const localTails = new Map<string, Promise<void>>();
+
 export async function withLock<T>(
   lockFile: string,
   fn: () => Promise<T> | T,
   opts?: AcquireOptions,
 ): Promise<T> {
-  await acquireLock(lockFile, opts);
+  const key = path.resolve(lockFile);
+  const previous = localTails.get(key);
+  const budget = opts?.maxWaitMs ?? DEFAULT_MAX_WAIT_MS;
+  const deadline = Date.now() + budget;
+  let finish!: () => void;
+  const done = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  // A timed-out waiter must not let its successor overtake the current owner.
+  const tail = previous ? previous.then(() => done) : done;
+  localTails.set(key, tail);
+  void tail.then(() => {
+    if (localTails.get(key) === tail) localTails.delete(key);
+  });
   try {
-    return await fn();
+    if (previous) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Error(
+        `Failed to acquire lock ${lockFile} within ${budget}ms`,
+      );
+      try {
+        await Promise.race([
+          previous,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(reject, budget, timeout);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw timeout;
+      opts = { ...opts, maxWaitMs: remaining };
+    }
+    await acquireLock(lockFile, opts);
+    try {
+      return await fn();
+    } finally {
+      releaseLock(lockFile);
+    }
   } finally {
-    releaseLock(lockFile);
+    finish();
   }
 }
 

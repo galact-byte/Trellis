@@ -17,6 +17,14 @@
         "powershell": "{{PYTHON_CMD}} .github/copilot/hooks/inject-subagent-context.py copilot check",
         "cwd": ".",
         "timeoutSec": 15
+      },
+      {
+        "matcher": "^(bash|powershell)$",
+        "type": "command",
+        "bash": "{{PYTHON_CMD}} .github/copilot/hooks/inject-shell-session-context.py",
+        "powershell": "{{PYTHON_CMD}} .github/copilot/hooks/inject-shell-session-context.py",
+        "cwd": ".",
+        "timeoutSec": 15
       }
     ],
     "postToolUse": [

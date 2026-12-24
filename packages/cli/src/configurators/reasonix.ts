@@ -78,6 +78,13 @@ export function collectReasonixTemplates(): Map<string, string> {
         command,
         timeout: 10000,
       },
+      {
+        match: "bash",
+        command: resolvePlaceholders(
+          "{{PYTHON_CMD}} .reasonix/hooks/inject-shell-session-context.py",
+        ),
+        timeout: 10000,
+      },
     ],
   };
   files.set(

@@ -134,7 +134,7 @@ export function collectClaudeTemplates(): Map<string, string> {
  * The statusline is a post-processor over the map rather than part of it:
  * `collectTemplates` has no parameter for a per-init flag, and a statusline
  * entry there would make `trellis update` force-install the hook on every
- * project that opted out (locked by regression.test.ts). It adds one file and
+ * project that opted out (locked by regression-migrations.test.ts). It adds one file and
  * replaces one entry; it does not restate the file set.
  */
 export async function configureClaude(

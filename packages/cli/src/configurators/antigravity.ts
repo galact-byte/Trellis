@@ -36,6 +36,18 @@ export function collectAntigravityTemplates(): Map<string, string> {
     timeout: 10,
   };
   const events = {
+    PreToolUse: [
+      {
+        matcher: "^run_command$",
+        hooks: [
+          {
+            ...handler,
+            command:
+              "node .trellis/scripts/python.cjs .agents/hooks/inject-shell-session-context.py",
+          },
+        ],
+      },
+    ],
     PostToolUse: [
       { matcher: "^(read_file|write_file|edit_file)$", hooks: [handler] },
     ],

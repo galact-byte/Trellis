@@ -307,6 +307,7 @@ export const AI_TOOLS: Record<AITool, AIToolConfig> = {
     extraManagedPaths: [
       ".agent/skills",
       ".agents/hooks/inject-spec-context.py",
+      ".agents/hooks/inject-shell-session-context.py",
       ".agents/hooks.json",
     ],
     cliFlag: "antigravity",

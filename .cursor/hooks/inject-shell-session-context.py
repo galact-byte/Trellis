@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Pre-shell hook: bridge the host's session identity into task.py.
 
-No researched platform exports a session id into its shell tool's child
-process, but every hook-capable one puts that id on hook stdin. So the hook
-that fires just before a shell command writes a short-lived runtime ticket
-whenever the pending command calls `task.py start/current/finish`, and the
+For hosts that supply identity on hook stdin but not in the shell, the
+pre-shell hook writes a short-lived runtime ticket
+whenever the pending command calls `task.py create/start/current/finish`, and the
 task script consumes it when it has no native session environment.
 
 Registered on whichever pre-shell event the host provides — Cursor's
@@ -35,7 +34,7 @@ if callable(_stdin_reconfigure):
 DIR_WORKFLOW = ".trellis"
 DIR_RUNTIME = ".runtime"
 DIR_SHELL_TICKETS = "shell-tickets"
-SESSION_SUBCOMMANDS = {"start", "current", "finish"}
+SESSION_SUBCOMMANDS = {"create", "start", "current", "finish"}
 TICKET_TTL_SECONDS = 30
 CONTEXT_IDENTITY_KEYS = (
     "session_id",
@@ -50,7 +49,7 @@ CONTEXT_IDENTITY_KEYS = (
 )
 # Tool-call payloads nest the command one level down; same casing spread as
 # CONTEXT_IDENTITY_KEYS above.
-TOOL_INPUT_KEYS = ("tool_input", "toolInput")
+TOOL_INPUT_KEYS = ("tool_input", "toolInput", "toolArgs")
 # Answering a shell-execution event with an explicit allow is what keeps
 # Cursor from re-prompting for a command Trellis itself asked for. Tool-call
 # hosts read a different response schema, so they get no answer at all rather
@@ -127,8 +126,19 @@ def _pending_shell_command(hook_input: dict[str, Any]) -> tuple[str, dict[str, A
     if command:
         return command, SHELL_EVENT_RESPONSE
 
+    call = hook_input.get("toolCall")
+    if isinstance(call, dict) and call.get("name") == "run_command":
+        args = call.get("args")
+        if isinstance(args, dict):
+            return _string_value(args.get("CommandLine")) or "", None
+
     for key in TOOL_INPUT_KEYS:
         tool_input = hook_input.get(key)
+        if key == "toolArgs" and isinstance(tool_input, str):
+            try:
+                tool_input = json.loads(tool_input)
+            except ValueError:
+                continue
         if not isinstance(tool_input, dict):
             continue
         command = _string_value(tool_input.get("command"))
@@ -150,7 +160,8 @@ def _host_platform_name() -> str | None:
     """
     for part in reversed(Path(sys.argv[0]).parts):
         if part.startswith(".") and part not in (".", "..") and len(part) > 1:
-            return part[1:]
+            aliases = {".agents": "antigravity", ".github": "copilot", ".kimi-code": "kimi"}
+            return aliases.get(part, part[1:])
     return None
 
 
@@ -177,6 +188,18 @@ def _extract_task_subcommands(command: str) -> list[dict[str, str]]:
         if name not in SESSION_SUBCOMMANDS:
             continue
         item = {"name": name}
+        if name == "create":
+            # No task path exists yet. Match the literal argv, not just the verb.
+            args: list[str] = []
+            for arg in tokens[index + 2:]:
+                if arg in {"&&", "||", ";", "|", "&"}:
+                    break
+                if os.name == "nt" and len(arg) >= 2 and arg[0] in "\"'" and arg[-1] == arg[0]:
+                    arg = arg[1:-1]
+                args.append(arg)
+            if not args or "--no-start" in args:
+                continue
+            item["argv_sha256"] = hashlib.sha256("\0".join(args).encode("utf-8")).hexdigest()
         if name == "start" and index + 2 < len(tokens):
             item["task_ref"] = tokens[index + 2]
         subcommands.append(item)
@@ -238,7 +261,7 @@ def _write_ticket(
         "cwd": str(root),
         # Kept separately so a wrong host cwd stays visible when debugging.
         "host_cwd": _string_value(hook_input.get("cwd")),
-        "command": command,
+        "command": "" if any(item["name"] == "create" for item in subcommands) else command,
         "subcommands": subcommands,
         "created_at_epoch": now,
         "expires_at_epoch": now + TICKET_TTL_SECONDS,
@@ -298,6 +321,11 @@ def main() -> int:
         return 0
 
     platform_name = _host_platform_name()
+    # Kimi registers hooks globally. Never import another workspace's scripts.
+    if platform_name == "kimi":
+        cwd = _string_value(hook_input.get("cwd"))
+        if not cwd or not Path(cwd).is_absolute() or root.resolve() != Path(__file__).resolve().parents[2]:
+            return 0
     resolve_context_key = _load_active_task_resolver(root)
     context_key = resolve_context_key(hook_input, platform=platform_name)
     if not context_key:

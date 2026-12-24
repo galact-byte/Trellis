@@ -94,9 +94,14 @@ export function collectKimiTemplates(): Map<string, string> {
 
   files.set(
     ".kimi-code/trellis/hooks.toml.example",
-    `# Optional: replace both /absolute/project paths with the trusted project root
+    `# Optional: replace all /absolute/project paths with the trusted project root
 # (use forward slashes), then append this block to ~/.kimi/config.toml.
 # Restart Kimi. Remove the block before moving or uninstalling the project.
+[[hooks]]
+event = "PreToolUse"
+matcher = "^Shell$"
+command = 'node "/absolute/project/.trellis/scripts/python.cjs" "/absolute/project/.kimi-code/trellis/inject-shell-session-context.py"'
+
 [[hooks]]
 event = "PostToolUse"
 matcher = "^(ReadFile|WriteFile|StrReplaceFile)$"

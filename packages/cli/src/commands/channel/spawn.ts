@@ -1,3 +1,4 @@
+import { pidAlive as processAlive } from "./runtime.js";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -364,15 +365,6 @@ async function spawnLocked(
   };
   console.log(JSON.stringify(result));
   return result;
-}
-
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function resolveCliEntry(): string {
