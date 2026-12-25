@@ -104,7 +104,25 @@ export function collectDshTemplates(): Map<string, string> {
   };
   files.set(
     ".dsh/trellis/hooks.json",
-    JSON.stringify({ hooks: { PostToolUse: [group] } }, null, 2) + "\n",
+    JSON.stringify(
+      {
+        hooks: {
+          SessionStart: [
+            {
+              hooks: [
+                {
+                  type: "command",
+                  command: "node .trellis/scripts/project-facts.cjs session",
+                },
+              ],
+            },
+          ],
+          PostToolUse: [group],
+        },
+      },
+      null,
+      2,
+    ) + "\n",
   );
 
   return files;

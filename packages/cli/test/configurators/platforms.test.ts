@@ -284,7 +284,10 @@ describe("platform parity", () => {
       const hooks = await plugin.server({ directory: root });
       const shell = { env: { OTHER: "keep" } };
       await hooks["shell.env"]({ sessionID: "ses_window" }, shell);
-      expect(shell.env).toEqual({ OTHER: "keep", TRELLIS_CONTEXT_ID: "kilo_ses_window" });
+      expect(shell.env).toEqual({
+        OTHER: "keep",
+        TRELLIS_CONTEXT_ID: "kilo_ses_window",
+      });
       const empty = { env: {} };
       await hooks["shell.env"]({}, empty);
       expect(empty.env).toEqual({});
@@ -322,9 +325,14 @@ describe("platform parity", () => {
         .filter(([p]) => /\.(js|ts)$/.test(p))
         .map(([, body]) => body)
         .join("\n");
+      // Facts-only hooks do not replace the explicit workflow entry.
+      const factsHook = ["antigravity", "devin", "dsh", "reasonix"].includes(
+        id,
+      );
+      expect(config.includes("project-facts.cjs")).toBe(factsHook);
       expect(
         /"(?:SessionStart|sessionStart|agentSpawn)"\s*:/.test(config),
-      ).toBe(entry === "hook");
+      ).toBe(entry === "hook" || factsHook);
       expect(
         files.some(([p]) => p.endsWith("/plugins/inject-workflow-state.js")),
       ).toBe(entry === "plugin");

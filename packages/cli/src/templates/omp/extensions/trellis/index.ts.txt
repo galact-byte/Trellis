@@ -290,7 +290,12 @@ function buildSessionContext(projectRoot: string, contextKey: string | null): st
       if (result.status !== 0 || !result.stdout?.trim()) {
          return "";
       }
-      return `<session-context>\n${result.stdout.trim()}\n</session-context>`;
+      const facts = existsSync(join(projectRoot, '.trellis/.memory/facts.json'))
+         ? spawnSync('node', [join(projectRoot, '.trellis/scripts/project-facts.cjs')], {
+              encoding: 'utf8', timeout: 1000, windowsHide: true,
+           }) : null;
+      const prefix = facts?.status === 0 && facts.stdout ? `${facts.stdout}\n\n` : '';
+      return `<session-context>\n${prefix}${result.stdout.trim()}\n</session-context>`;
    } catch {
       return "";
    }

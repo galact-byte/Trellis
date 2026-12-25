@@ -70,6 +70,9 @@ export function collectReasonixTemplates(): Map<string, string> {
     "{{PYTHON_CMD}} .reasonix/hooks/inject-subagent-context.py",
   );
   const hooks = {
+    SessionStart: [
+      { command: "node .trellis/scripts/project-facts.cjs", timeout: 10000 },
+    ],
     UserPromptSubmit: [{ command, timeout: 10000 }],
     PreToolUse: [
       {

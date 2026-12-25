@@ -91,3 +91,123 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 4: 归档 Pi 迁移、共享技能和派发检查
+<!-- trellis-session: v=2 fp=bfeb8216d3c3df37 -->
+
+**Date**: 2026-12-24
+**Task**: 归档 Pi 迁移、共享技能和派发检查
+**Package**: cli
+**Branch**: `main`
+
+### Summary
+
+归档 Pi 目录迁移、技能去重与说明整理、Cursor 和多平台派发检查。派发能力按 0.11.2 发布说明区分工具检查与工作流约束。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `99a4939d` | fix(pi): 迁移规范注入脚本并消除旧 hooks 目录警告 |
+| `4da5d03c` | fix(pi): 清理重复的旧版技能并保护用户自定义内容 |
+| `3a1f3387` | docs: 重整 README 快速开始与进阶使用说明 |
+| `45c7477a` | 发布 0.11.2：统一子代理派发规则，补齐多平台派发检查 |
+
+### Testing
+
+- [OK] 派发专项 288 项通过；后续完整回归 Core 531 项、CLI 2471 项通过。Cursor 为 Hook 级验证，非客户端实测。
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 5: Windows 启动回归与任务生命周期验收
+<!-- trellis-session: v=2 fp=83303db195543303 -->
+
+**Date**: 2026-12-24
+**Task**: Windows 启动回归与任务生命周期验收
+**Package**: cli
+**Branch**: `main`
+
+### Summary
+
+恢复 Pi 上下文预算并验证普通提交，按交付目标拆分任务并要求归档前复核规范。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `40c08632` | fix(windows): 减少 Python 重复启动并修复本地测试稳定性 |
+| `d51123a9` | fix(pi): 恢复上下文加载的 1500 毫秒预算，复用日志测试初始文件 |
+| `291a3284` | 规范相关任务拆分、会话切换和归档前的验收与规范复核 |
+
+### Testing
+
+- [OK] 专项 140 项及两轮完整 Husky 通过，首次工作流缺失未稳定复现。
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 6: 按路径规范注入与升级保留验收
+<!-- trellis-session: v=2 fp=e94e74b7deb9bf9e -->
+
+**Date**: 2026-12-25
+**Task**: 按路径规范注入与升级保留验收
+**Package**: cli
+**Branch**: `main`
+
+### Summary
+
+核对 22 个平台注册、独立初始化、旧版本标记更新和自定义内容保留；区分默认注入、显式启用和主动查询。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `b10e521d` | 发布 0.11.1：统一任务分流与验收，补齐多平台规范回传和启动钩子 |
+| `c6c55da6` | 补齐多平台按路径规范注入，避免规范正文出现在工具报错中 |
+| `d51123a9` | fix(pi): 恢复上下文加载的 1500 毫秒预算，复用日志测试初始文件 |
+
+### Testing
+
+- [OK] Windows 全量 Core 534、CLI 2520 通过，分别跳过 11、37 项；构建与静态检查通过。
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 7: 项目记忆与多平台召回
+<!-- trellis-session: v=2 fp=3d97dfb07d4cc0bf -->
+
+**Date**: 2026-12-25
+**Task**: 项目记忆与多平台召回
+**Package**: cli
+**Branch**: `main`
+
+### Summary
+
+实现项目长期约束的本地保存、纠正、遗忘与限量召回，优化 Pi 首轮启动和提醒。
+
+### Main Changes
+
+- 核对 22 个平台注册入口，区分自动注入、条件式入口与主动读取。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `68c661a2` | feat(memory): 新增跨会话项目记忆与多平台召回，优化 Pi 启动及上下文管理 |
+| `e33ca590` | chore(task): archive 12-22-project-constraint-memory |
+
+### Testing
+
+- [OK] 全量 3070 项通过、48 项跳过；纯净 Pi 跨会话验证通过，其他宿主未作完整模型验收。
+
+### Status
+
+[OK] **Completed**

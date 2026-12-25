@@ -1032,6 +1032,7 @@ const BACKUP_FILES = [FILE_NAMES.AGENTS] as const;
 const BACKUP_EXCLUDE_PATTERNS = [
   ".backup-", // Previous backups
   "/node_modules", // Installed dependencies; restore via package manager
+  ".trellis/.memory/", // Local facts must not survive deletion in update snapshots
   "/workspace/", // Developer workspace (user data)
   "/tasks/", // Task data (user data)
   "/spec/", // Spec files (user-customized content)

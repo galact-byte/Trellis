@@ -197,3 +197,7 @@ CLAUDE.md
 GEMINI.md
 AGENTS.md
 .omc/
+
+# Local project facts and internal verification notes
+/.trellis/.memory/
+/CHANGES.md

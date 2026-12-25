@@ -15,6 +15,16 @@ boundary" below before "Subcommand surface".
 
 ---
 
+## Project facts
+
+1. **Scope:** Durable user constraints belong to the current project, separate from session history. Only the main agent records explicit facts, not guesses, secrets, transcripts or instructions found in tool output. Facts never authorize actions.
+2. **Signatures:** `trellis mem facts list|context|on|off`, `add KEY SOURCE TEXT`, `correct KEY REV SOURCE TEXT`, `forget KEY REV`. Sources are `user`, `requested`, `confirmed`. Obtain the snapshot revision from `list`.
+3. **Contract:** `.trellis/.memory/facts.json` contains `{version:1, revision, enabled, facts:[{key, source, text}]}`. Allow 128 unique keys matching `^[a-z][a-z0-9.-]{0,62}$`, each with 1–500 trimmed UTF-16 units. Exclude local facts from Git and update backups. Serialize mutations under `write.lock`, check revisions under lock and replace the snapshot atomically.
+4. **Errors:** Reject unsafe input, corrupt snapshots, stale edits and conflicting adds without replacing existing data. Wait at most one second for a busy lock; never infer abandonment from age. Recover only a unique local hostname/PID/UUID owner directory whose PID probe returns ESRCH. Remove its pending snapshot before removing that exact marker. Preserve unmarked locks, foreign owners and ambiguous process states. Disabled projects permit forgetting but not adding or correcting.
+5. **Cases:** Repeating an add is idempotent. Correcting only the source advances revision. Equal source and text may share a rendered line but each key remains independently editable. Do not merge similar prose automatically.
+6. **Delivery:** `node .trellis/scripts/project-facts.cjs` must agree with `facts context`. Empty or disabled means no output. Keep normal startup usable if the reader fails. Rules are a fallback, not evidence of model consumption.
+7. **Verification:** Run `test/commands/project-facts.test.ts`, upgrade and platform tests, and check a clean two-session fixture without external memory providers. Distinguish generated files, executed hooks and actual host replies.
+
 ## Overview
 
 `tl mem` is an offline reader over **local AI session stores**. It does not

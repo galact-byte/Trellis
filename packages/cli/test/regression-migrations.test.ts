@@ -229,9 +229,10 @@ describe("regression: shell to Python migration (beta.0)", () => {
     }
   });
 
-  it("[beta.0] all scripts except the runtime launcher end with .py", () => {
+  it("[beta.0] only the runtime launcher and standalone facts reader use CommonJS", () => {
     const scripts = getAllScripts();
     expect(scripts.delete("python.cjs")).toBe(true);
+    expect(scripts.delete("project-facts.cjs")).toBe(true);
     for (const [name] of scripts) {
       expect(name.endsWith(".py"), `${name} should end with .py`).toBe(true);
     }

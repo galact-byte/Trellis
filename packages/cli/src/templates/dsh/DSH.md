@@ -49,8 +49,10 @@ this entry in your Cordis composition if the Claude Code bridge is available:
 
 The bridge reads the config once at startup. The command runs relative to the
 session working directory. Use only that project root; do not share the process
-across workspaces. If the bridge is already configured, merge the PostToolUse
-group into its existing hooks instead. Restart after adding or removing it.
+across workspaces. If the bridge is already configured, merge the SessionStart
+(project facts) and PostToolUse (specs) groups into its existing hooks instead.
+Restart after adding or removing them. If facts are absent on the first turn,
+run `trellis mem facts context` before planning.
 Without the bridge, use `python .trellis/scripts/get_context.py --mode spec --file <path>`.
 
 ## Companion plugin fallback contract

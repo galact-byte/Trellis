@@ -426,23 +426,21 @@ describe("pi templates", () => {
     expect(first.systemPrompt).toContain(
       "Trellis compact SessionStart context",
     );
-    expect(first.systemPrompt).toContain("<first-reply-notice>");
-    expect(first.systemPrompt).toContain("the user's current request");
-    expect(first.systemPrompt).toContain(
-      "the user message that triggered this reply",
-    );
-    expect(first.systemPrompt).toContain("has no clear natural language");
-    expect(first.systemPrompt).toContain(
+    expect(first.systemPrompt).not.toContain("<first-reply-notice>");
+    const notice = first.message.content;
+    expect(notice).toContain("<first-reply-notice>");
+    expect(notice).toContain("the user's current request");
+    expect(notice).toContain("the user message that triggered this reply");
+    expect(notice).toContain("has no clear natural language");
+    expect(notice).toContain(
       "explicitly established project communication language",
     );
-    expect(first.systemPrompt).toContain("Trellis SessionStart ✓");
-    expect(first.systemPrompt).toContain(
-      "Continue directly with the user's request",
-    );
-    expect(first.systemPrompt).toContain(
+    expect(notice).toContain("Trellis SessionStart ✓");
+    expect(notice).toContain("Continue directly with the user's request");
+    expect(notice).toContain(
       "must not alter the language used for the remainder of the response",
     );
-    expect(first.systemPrompt).toContain("This notice is one-shot");
+    expect(notice).toContain("This notice is one-shot");
     expect(first.systemPrompt).not.toContain("say once in Chinese");
     expect(first.systemPrompt).not.toContain(
       "exactly one short Chinese sentence",
@@ -491,6 +489,53 @@ describe("pi templates", () => {
     // Unchanged runtime context is not re-sent: the persisted message from
     // turn one is already in the session history.
     expect(second.message).toBeUndefined();
+    const notify = vi.fn();
+    const interactive = {
+      ...ctx,
+      hasUI: true,
+      ui: { notify },
+      getContextUsage: vi.fn<() => { percent: number | null }>(),
+    };
+    for (const percent of [null, 20, 74, 75, 83, 91, 94]) {
+      interactive.getContextUsage.mockReturnValue({ percent });
+      handlers.get("message_end")?.(
+        {
+          message: {
+            role: "assistant",
+            stopReason: "stop",
+            usage: { input: 80000 },
+          },
+        },
+        { ...interactive, model: { contextWindow: 100000 } },
+      );
+      expect(notify).toHaveBeenCalledTimes(
+        percent !== null && percent >= 75 ? 1 : 0,
+      );
+    }
+    handlers.get("session_compact")?.({}, ctx);
+    const next = {
+      type: "before_agent_start",
+      prompt: "Continue",
+      systemPrompt: "BASE",
+    };
+    expect(JSON.stringify(beforeAgentStart?.(next, ctx))).not.toContain(
+      "<first-reply-notice>",
+    );
+    for (const entry of [
+      { type: "compaction" },
+      { type: "message", message: { role: "assistant" } },
+    ]) {
+      const resumed = {
+        ...ctx,
+        sessionManager: {
+          getSessionId: () => `resumed-${entry.type}`,
+          getBranch: () => [entry],
+        },
+      };
+      expect(JSON.stringify(beforeAgentStart?.(next, resumed))).not.toContain(
+        "<first-reply-notice>",
+      );
+    }
     expect(handlers.has("context")).toBe(true);
   });
 

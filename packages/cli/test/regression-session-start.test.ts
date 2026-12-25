@@ -258,7 +258,14 @@ describe("regression: agent-session Trellis update hint", () => {
     }
     expect(commonGitContext).toContain('if args.mode == "record":');
     expect(commonGitContext).toContain('elif args.mode == "packages":');
-    expect(commonGitContext).toContain('elif args.mode == "phase":');
+    const phaseBranch = commonGitContext
+      .split('elif args.mode in ("phase", "startup"):')[1]
+      ?.split('elif args.mode == "spec":')[0];
+    expect(phaseBranch).toBeDefined();
+    const [phase, startup] = phaseBranch.split('if args.mode == "startup":');
+    expect(phase).not.toContain("output_text()");
+    expect(startup.match(/output_text\(\)/g)).toHaveLength(1);
+    expect(startup.split("else:").at(-1)).not.toContain("output_text()");
     expect(commonGitContext).toContain("else:");
     expect(commonGitContext).toContain("output_text()");
   });

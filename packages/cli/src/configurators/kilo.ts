@@ -28,6 +28,9 @@ export function collectKiloTemplates(): Map<string, string> {
   files.set(
     ".kilocode/plugin/trellis-spec.js",
     `import { specPlugin } from "../lib/spec-context.js";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 const specs = specPlugin(".kilocode");
 export default {
@@ -35,6 +38,15 @@ export default {
   async server(ctx) {
     return {
       ...await specs(ctx),
+      "experimental.chat.system.transform": async (_, { system }) => {
+        if (!ctx.directory || !existsSync(join(ctx.directory, ".trellis/.memory/facts.json"))) return;
+        try {
+          const facts = execFileSync("node", [join(ctx.directory, ".trellis/scripts/project-facts.cjs")], {
+            encoding: "utf8", timeout: 1000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"],
+          });
+          if (facts && !system.includes(facts)) system.push(facts);
+        } catch { /* Optional facts must not block the model request. */ }
+      },
       "shell.env": async ({ sessionID }, { env }) => {
         if (typeof sessionID === "string" && /^[A-Za-z0-9_-]{1,155}$/.test(sessionID) && !env.TRELLIS_CONTEXT_ID) {
           env.TRELLIS_CONTEXT_ID = "kilo_" + sessionID;

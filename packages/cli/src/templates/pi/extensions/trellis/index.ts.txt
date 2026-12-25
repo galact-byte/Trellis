@@ -28,16 +28,20 @@ interface PiToolResult {
   details?: unknown;
 }
 interface PiExtensionContext {
+  hasUI?: boolean;
+  getContextUsage?: () => { percent: number | null } | undefined;
   mode?: string;
   cwd?: string;
   hasUI?: boolean;
   model?: {
+    contextWindow?: number;
     provider?: string;
     id?: string;
   };
   sessionManager?: {
     getSessionId?: () => string;
     getSessionFile?: () => string | undefined;
+    getBranch?: () => { type: string; message?: { role?: string } }[];
   };
   ui?: {
     notify?: (msg: string, type?: "info" | "warning" | "error") => void;
@@ -1236,11 +1240,12 @@ function workflowBreadcrumb(root: string, key: string | null): string {
 }
 
 // ── Session Overview ───────────────────────────────────────────────────
-function runContextScript(root: string, key: string | null, args: string[]): string {
+function runContextScript(root: string, key: string | null, args: string[], preload?: string): string {
   const script = join(root, ".trellis", "scripts", "get_context.py");
   if (!exists(script)) return "";
   try {
-    const result = spawnSync('node', [join(root, '.trellis/scripts/python.cjs'), script, ...args], {
+    const flags = preload ? ['--require', preload] : [];
+    const result = spawnSync('node', [...flags, join(root, '.trellis/scripts/python.cjs'), script, ...args], {
       cwd: root,
       env: key ? { ...process.env, TRELLIS_CONTEXT_ID: key } : process.env,
       encoding: "utf-8",
@@ -1352,11 +1357,16 @@ function buildStartupContext(
   root: string,
   key: string | null,
   overview: string,
+  workflow = workflowOverview(root, key),
+  startupFacts?: string,
 ): string {
-  const workflow = workflowOverview(root, key);
+  const facts = startupFacts === undefined && existsSync(join(root, '.trellis/.memory/facts.json'))
+    ? spawnSync(process.execPath, [join(root, '.trellis/scripts/project-facts.cjs')], {
+        encoding: 'utf8', timeout: 1000, windowsHide: true,
+      }) : null;
   return [
     "<session-context>\nTrellis compact SessionStart context. Use it to orient the session; load details on demand.\n</session-context>",
-    FIRST_REPLY_NOTICE,
+    startupFacts ?? (facts?.status === 0 ? facts.stdout : ''),
     overview,
     workflow,
     "<ready>\nUse the current workflow state to decide whether to create, continue, or skip a Trellis task.\n</ready>",
@@ -2162,18 +2172,45 @@ export default function trellisExtension(pi: {
     ts: number;
     wf: string;
     ov: string;
+    workflow?: string;
+    startupFacts?: string;
   } | null = null;
   const getTurnCtx = (k: string | null, ctx?: PiExtensionContext) => {
     const now = Date.now();
     const ck = cacheKey(k, ctx);
-    if (turnCache && turnCache.key === ck && now - turnCache.ts < 1500)
+    if (turnCache?.ov && turnCache.key === ck && now - turnCache.ts < 1500)
       return turnCache;
     const r = resolveRoot(ctx);
+    let ov = "";
+    let workflow: string | undefined;
+    let startupFacts: string | undefined;
+    if (!startupCtxCache.has(ck)) {
+      const reader = existsSync(join(r, '.trellis/.memory/facts.json'))
+        ? join(r, '.trellis/scripts/project-facts.cjs') : undefined;
+      const raw = runContextScript(r, k, ["--mode", "startup", "--platform", "pi"], reader);
+      try {
+        const boundary = reader ? raw.indexOf('\n') : -1;
+        if (boundary >= 0) {
+          const frame = JSON.parse(raw.slice(0, boundary));
+          if (typeof frame?.facts === 'string') startupFacts = frame.facts;
+        }
+        const data = JSON.parse(raw.slice(boundary + 1));
+        if (typeof data?.overview === "string" && data.overview.trim() &&
+            typeof data.workflow === "string" && data.workflow.trim()) {
+          ov = `<session-overview>\n${data.overview.trim()}\n</session-overview>`;
+          workflow = `<trellis-workflow>\n${data.workflow.trim()}\n</trellis-workflow>`;
+        }
+      } catch {
+        // Older or customized scripts still support the two separate calls.
+      }
+    }
     turnCache = {
       key: ck,
-      ts: now,
       wf: workflowBreadcrumb(r, k),
-      ov: sessionOverview(r, k),
+      workflow,
+      startupFacts,
+      ov: ov || sessionOverview(r, k),
+      ts: Date.now(),
     };
     return turnCache;
   };
@@ -2184,13 +2221,13 @@ export default function trellisExtension(pi: {
   const startupCtxCache = new Map<string, string>();
   const getStartupCtx = (
     k: string | null,
-    turn: { ov: string },
+    turn: { ov: string; workflow?: string; startupFacts?: string },
     ctx?: PiExtensionContext,
   ): string => {
     const key = cacheKey(k, ctx);
     let startup = startupCtxCache.get(key);
     if (startup === undefined) {
-      startup = buildStartupContext(resolveRoot(ctx), k, turn.ov);
+      startup = buildStartupContext(resolveRoot(ctx), k, turn.ov, turn.workflow, turn.startupFacts);
       startupCtxCache.set(key, startup);
     }
     return startup;
@@ -2445,7 +2482,24 @@ export default function trellisExtension(pi: {
       ev.input.command = `export TRELLIS_CONTEXT_ID=${shellQuote(k)}; ${ev.input.command}`;
     if (ev.toolName !== "read") return specGate(pi.sendMessage?.bind(pi), ev, ctx);
   });
+  const warned = new Set<string>();
+  pi.on?.("message_end", (event, ctx) => {
+    if (!ctx?.hasUI || !ctx.ui?.notify || !ctx.getContextUsage) return;
+    const msg = (event as { message?: { role?: string; stopReason?: string; usage?: Record<string, number> } }).message;
+    if (msg?.role !== "assistant" || msg.stopReason !== "stop" || !msg.usage) return;
+    // Avoid building a full session projection on ordinary replies.
+    const u = msg.usage;
+    const window = ctx.model?.contextWindow;
+    if (!window || (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0) + (u.output ?? 0) < window * 0.75) return;
+    const id = currentSessionId(ctx);
+    if (!id || warned.has(id)) return;
+    const percent = ctx.getContextUsage()?.percent;
+    if (percent == null || !Number.isFinite(percent) || percent < 75) return;
+    warned.add(id);
+    ctx.ui.notify("Trellis: Long context. Record key decisions and remaining work before switching tasks.", "warning");
+  });
   pi.on?.("session_compact", (_event, ctx) => {
+    warned.delete(currentSessionId(ctx) ?? "");
     resetSpecState(ctx);
   });
   // Preserve progress details from execute(); mark failed subagent results through
@@ -2486,6 +2540,10 @@ export default function trellisExtension(pi: {
       lastSentTaskCtx.set(key, freshTaskCtx);
     }
     const updates: string[] = [];
+    // The first-turn notice belongs in history, not the permanent prompt prefix.
+    if (!lastPersistedRoot.has(k ?? "default") && !ctx?.sessionManager?.getBranch?.().some(
+      entry => entry.type === "compaction" || entry.message?.role === "assistant",
+    )) updates.push(FIRST_REPLY_NOTICE);
     const runtimeContext = [turn.wf, turn.ov].filter(Boolean).join("\n\n");
     // Re-assert the current root's context on project switches: when the
     // session returns to an unchanged root, the root-scoped lastSent* maps

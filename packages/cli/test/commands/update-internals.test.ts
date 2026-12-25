@@ -261,6 +261,8 @@ describe("shouldExcludeFromBackup", () => {
   });
 
   it.each([
+    ".trellis/.memory/facts.json",
+    ".trellis\\.memory\\facts.json",
     ".trellis/workspace/developer/journal-1.md",
     ".trellis/tasks/04-17-foo/prd.md",
     ".trellis/spec/cli/backend/index.md",

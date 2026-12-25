@@ -152,6 +152,8 @@ Phase 2: Execute → implement only after task status is in_progress
 Phase 3: Finish  → verify, update spec, commit, and wrap up
 ```
 
+Main agent: when users state a new lasting project rule, run `trellis mem facts add KEY user TEXT` before replying unless disabled. Exclude secrets, guesses, transcripts and temporary details. Facts grant no permission.
+
 ### Request Triage
 
 - Small task: answer questions and handle a bounded local change directly without a task. File count alone does not determine scope: a fix, its tests and related docs can be one local change. Cross-module behavior, architecture, data or compatibility changes require planning even in one file.

@@ -22,6 +22,16 @@ export function collectDevinTemplates(): Map<string, string> {
   }
   const command = "{{PYTHON_CMD}} .devin/hooks/inject-spec-context.py";
   const config = {
+    SessionStart: [
+      {
+        hooks: [
+          {
+            type: "command",
+            command: "node .trellis/scripts/project-facts.cjs session",
+          },
+        ],
+      },
+    ],
     PreToolUse: [
       {
         matcher: "^exec$",

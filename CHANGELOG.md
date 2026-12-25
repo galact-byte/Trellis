@@ -1,5 +1,17 @@
 # 更新日志
 
+## 0.12.0（2026-12-25）
+
+新增项目记忆。比如，登录测试只能使用本地样本，这类长期约束现在可以保存在项目里，换会话后继续使用，不必每次重新交代。记录只保存在本机，默认不进入 Git。
+
+- 用 `trellis mem facts list` 查看已保存的内容，用 `trellis mem facts context` 预览启动时会提供的约束。纠正或删除记录时会核对版本，避免两个会话互相覆盖。
+- Pi 合并了首轮的项目概览和工作流读取。恢复会话或压缩上下文后，不再重复要求助手确认加载；上下文用量达到 75% 时提醒一次，不增加状态栏。
+- 项目记忆的读取方式因客户端而异。Pi 已验证跨会话保存与召回。Kimi 通过启动工作流读取，Grok 终端由项目规则引导读取，DeepSeek Harness 需要启用 Hook 桥接。
+
+已有项目请先运行 `npm install -g @galact-byte/trellis@0.12.0`，再到项目根目录运行 `trellis update --dry-run`，确认后执行 `trellis update`。重新打开会话以加载新版入口。
+
+[查看完整变更](https://github.com/galact-byte/Trellis/compare/v0.11.3...v0.12.0)
+
 ## 0.11.3（2026-12-25）
 
 修复了 Grok Build 创建任务后无法在下一轮找到当前任务的问题。即使外层终端带有 Codex 的会话信息，Trellis 也会优先使用 Grok 提供的有效会话标识。详见 [#2](https://github.com/galact-byte/Trellis/issues/2)。

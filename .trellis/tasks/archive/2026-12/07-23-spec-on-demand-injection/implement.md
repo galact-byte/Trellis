@@ -44,6 +44,12 @@ or empty output in every case.
       (wherever claude settings template is asserted, e.g. platforms/templates
       tests); SHARED_HOOKS registry test if one exists for hook distribution.
 
+## Acceptance at 7c03883f
+
+Spec review: `.trellis/spec/cli/backend/spec-injection.md` §8 documents the delivery contract; corrected the registry count and DeepSeek Harness entry in `.trellis/spec/cli/backend/platform-integration.md`.
+
+Verified work commits: b10e521d, c6c55da6, d51123a9. The current contract suppresses unchanged specs by default; time-window refresh requires explicit configuration. The full Windows run passed 534 core and 2520 CLI tests (11 and 37 skipped respectively). Build, lint, typecheck and Python checks passed with 68 Python warnings. Each of the 22 registered platforms was initialized separately, then updated with an older version marker and a custom Markdown edit. All platform files matched the expected contents including the edit. This verifies update preservation, not a historical binary upgrade or client UI behavior. Grok, Kimi and DSH require opt-in for standalone delivery; Snow and Reasonix use pull. See §8 for individual event contracts.
+
 ## Stage D — Dogfood
 
 - [x] D1. Frontmatter on `.trellis/spec/cli/backend/*.md` translating the

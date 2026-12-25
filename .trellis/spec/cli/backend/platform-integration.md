@@ -19,7 +19,7 @@ paths:
 
 # Platform Integration Guide
 
-How to add support for a new AI CLI platform. The 21 currently registered are Claude Code, Cursor, OpenCode, Codex, Kilo, Kiro, Gemini CLI, Antigravity, Devin, Qoder, CodeBuddy, Copilot, Factory Droid, Pi, Reasonix, ZCode, Trae, OMP, Grok, Kimi, and Snow — `PLATFORM_IDS` in `configurators/index.ts` is the list that counts.
+How to add support for a new AI CLI platform. The 22 currently registered are Claude Code, Cursor, OpenCode, Codex, Kilo, Kiro, Gemini CLI, Antigravity, Devin, Qoder, CodeBuddy, Copilot, Factory Droid, DeepSeek Harness, Pi, Reasonix, ZCode, Trae, OMP, Grok, Kimi, and Snow — `PLATFORM_IDS` in `configurators/index.ts` is the list that counts.
 
 ---
 
@@ -170,6 +170,10 @@ the build if it is really just an extra write.
 > - `configDir` is `".codex"`, with `supportsAgentSkills: true` to auto-include `.agents/skills` in managed paths
 >
 > **Kimi Code is a hybrid skills platform** — workflow/bundled skills go to the shared `.agents/skills/` root via `resolveSkillsNeutral()` (byte-identical to Codex/Gemini/Pi; Kimi discovers that root natively), while the session-boundary commands (`start` / `continue` / `finish-work`, invoked as `/skill:trellis-<name>`) and the Trellis agent prompts are written as Kimi-private skills under `.kimi-code/skills/<name>/SKILL.md`. Kimi has no project-level hooks/settings file (hooks are user-level `~/.kimi-code/config.toml` only) and no custom sub-agent definitions (built-in coder/explore/plan only), so no hooks, settings, extension, or `agents/` directory is written, and the agent prompts ship as skills with the pull-based prelude on implement/check (class-2).
+
+#### Pi duplicate skill repair
+
+An ordinary same-version update must also handle stale `.pi/skills/` copies. Verify the managed shared replacement in `.agents/skills/` before removing a known duplicate. Preserve custom siblings, conflicting files, skipped paths and links. Never delete the legacy root wholesale. Exercise both repair and preservation in `test/commands/update.integration.test.ts`.
 
 #### Rule: `.agents/skills/` writes use `resolvePlaceholdersNeutral()`
 
@@ -877,7 +881,7 @@ For Pi Agent:
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Session start                      | `session_start` extension event (notify-only; context-key is established but no prompt mutation)                                                                                                                                                                                         |
 | Per-turn workflow-state breadcrumb | `before_agent_start.message` hidden custom message — persists cached `<workflow-state>` + `<session-overview>` from `getTurnCtx()` without showing it in the UI; skipped when identical to the last persisted runtime context (dedup)                                                    |
-| Startup context                    | `before_agent_start` builds compact SessionStart-equivalent context (`<session-context>`, adaptive `<first-reply-notice>`, `<session-overview>`, `<trellis-workflow>`, `<ready>`) once per context key, memoizes it, and contributes the identical bytes to `systemPrompt` on every turn |
+| Startup context                    | `before_agent_start` builds compact SessionStart-equivalent context (`<session-context>`, `<session-overview>`, `<trellis-workflow>`, `<ready>`) once per context key, memoizes it, and contributes the identical bytes to `systemPrompt` on every turn |
 | Per-agent-invocation context       | `before_agent_start.systemPrompt` carries a per-context-key snapshot of task context (PRD + jsonl) taken on first use; later on-disk task changes are delivered through `before_agent_start.message` as `<trellis-task-context-update>` persisted messages                               |
 | Per-Bash-tool session identity     | `tool_call` extension event; mutates `event.input.command` in place via `injectTrellisContextIntoBash()` to prefix `export TRELLIS_CONTEXT_ID=<context-key>;`                                                                                                                            |
 | Sub-agent dispatch                 | custom `trellis_subagent` tool with `promptSnippet`/`promptGuidelines = SUBAGENT_DISPATCH_PROTOCOL`; resolves the Pi CLI JS entrypoint when possible, runs `--mode text -p --no-session`, sends the delegated prompt through stdin, and forwards `TRELLIS_CONTEXT_ID`                    |
@@ -1265,6 +1269,10 @@ See **"Class-3 injection points (Pi extension)"** and **"Cross-platform consiste
 
 ### Class-3 injection points (Pi extension)
 
+With local facts present, Pi preloads the shared reader in the Node launcher. Its first JSON line carries `facts`, separate from Python's JSON output. Preserve standalone reads for legacy launchers and failures. Without a facts file, do not preload or spawn a reader.
+
+On a startup cache miss, `get_context.py --mode startup --platform pi` returns a JSON object with `overview` (default text including any update hint) and `workflow` (platform-filtered phase index). Both fields must be nonempty strings. Fall back to the separate default and phase calls for legacy or invalid output. Refresh only the overview on later cache misses. Compare both fields against the separate commands after normalizing line endings; a faster run missing either field is not a valid benchmark.
+
 `templates/pi/extensions/trellis/index.ts.txt` registers handlers for three platform events plus one custom tool. Each injection point has a distinct lifecycle and a distinct failure mode if dropped.
 
 | Injection point         | Handler                                              | When it fires                              | What it injects                                                                                                                                                                                                                                                                                         |
@@ -1335,6 +1343,12 @@ const onBeforeAgentStart = (event, ctx) => {
   };
 };
 ```
+
+### Dispatch checks before context injection
+
+Check dispatch eligibility before filtering for Trellis roles. Test native and custom roles, an unrelated tool, and a denied launch through the registered event. Use a veto-capable event: Claude Code `PreToolUse` covers `Task` and `Agent`; Codex `PreToolUse` sees `spawn_agent`, while its `SubagentStart` supplies context only. A role name alone never proves final review. Distinguish workflow guidance from enforced checks in platform documentation.
+
+Cursor records the current turn's authorization at `beforeSubmitPrompt` and decides at `subagentStart`. Never carry authorization into the next turn. `is_parallel_worker` alone cannot establish an independent batch. Verify the generated registration and actual hook responses separately from client-level behavior.
 
 ### Subagent dispatch protocol — single source of truth
 
@@ -1769,7 +1783,7 @@ plugin, and the Pi extension each build their own payload and do not carry it.
 - Keep hook payload keys, compact context content, event timing, and
   per-session deduplication unchanged.
 - OpenCode persists startup context once per session. Pi memoizes identical
-  startup `systemPrompt` bytes per context key.
+  startup `systemPrompt` bytes per context key. Put `<first-reply-notice>` in the first hidden `trellis-runtime-context` message, never in that stable prefix. Check branch history once on initial delivery: a previous assistant reply or compaction means resume silently. Test unchanged prompts, no duplicate message on consecutive turns, compaction and restored branches in `test/templates/pi.test.ts`.
 - **The Trellis update reminder rides this block, and only this block.** When
   `get_update_hint()` returns a hint, exactly one line is inserted between the
   notice head and tail: `Also relay this Trellis maintenance notice on its own

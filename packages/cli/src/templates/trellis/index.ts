@@ -98,6 +98,7 @@ export function getAllScripts(): Map<string, string> {
   // Package init
   scripts.set("__init__.py", scriptsInit);
   scripts.set("python.cjs", readTemplate("scripts/python.cjs"));
+  scripts.set("project-facts.cjs", readTemplate("scripts/project-facts.cjs"));
 
   // Common
   scripts.set("common/__init__.py", commonInit);

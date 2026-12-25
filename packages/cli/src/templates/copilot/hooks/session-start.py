@@ -521,6 +521,17 @@ Trellis compact SessionStart context. Use it to orient the session; load details
     output.write(_build_compact_current_state(trellis_dir, hook_input, spec_index_paths))
     output.write("\n</current-state>\n\n")
 
+    if (project_dir / '.trellis/.memory/facts.json').is_file():
+        try:
+            facts = subprocess.check_output(
+                ['node', str(project_dir / '.trellis/scripts/project-facts.cjs')],
+                timeout=1, encoding='utf-8', stderr=subprocess.DEVNULL,
+            )
+            if facts:
+                output.write(facts + '\n\n')
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            pass  # Optional facts reader; preserve normal startup without its output.
+
     output.write("<trellis-workflow>\n")
     output.write(_build_workflow_toc(_resolve_workflow_md(project_dir, hook_input)))
     output.write("\n</trellis-workflow>\n\n")

@@ -2552,6 +2552,24 @@ print(f"v={rec['v']} version={STATE_VERSION} reset={rec['reset']}")
     });
   });
 
+  it("returns the same overview and platform phase index in one startup call", () => {
+    fs.copyFileSync(
+      path.join(TEMPLATE_SCRIPTS, "..", "workflow.md"),
+      path.join(tmp, ".trellis", "workflow.md"),
+    );
+    const platform = ["--platform", "pi"];
+    const startup = runGetContext(tmp, ["--mode", "startup", ...platform]);
+    expect(startup.status, startup.stderr).toBe(0);
+    const overview = runGetContext(tmp, []);
+    const phase = runGetContext(tmp, ["--mode", "phase", ...platform]);
+    expect(overview.status, overview.stderr).toBe(0);
+    expect(phase.status, phase.stderr).toBe(0);
+    expect(JSON.parse(startup.stdout)).toEqual({
+      overview: overview.stdout,
+      workflow: phase.stdout,
+    });
+  });
+
   describe("get_context.py --mode spec: pull mode", () => {
     it("lists matching specs as `<rel path> — <description>` lines", () => {
       writeSpec(

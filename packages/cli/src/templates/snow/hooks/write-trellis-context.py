@@ -607,6 +607,17 @@ def main() -> int:
 
         max_bytes = COMPACT_MAX_BYTES if mode == "user" else DEFAULT_MAX_BYTES
         inject = _truncate(context, max_bytes)
+        # Local facts belong in the response, never in the diagnostic log.
+        if mode == "session" and (repo / ".trellis/.memory/facts.json").is_file():
+            try:
+                facts = subprocess.check_output(
+                    ["node", str(repo / ".trellis/scripts/project-facts.cjs")],
+                    timeout=1, encoding="utf-8", stderr=subprocess.DEVNULL,
+                )
+                if facts:
+                    inject = _truncate(facts + "\n\n" + context, max_bytes)
+            except (OSError, subprocess.SubprocessError, UnicodeError):
+                pass  # Optional facts reader; preserve normal startup without its output.
         display = {
             "session": "Trellis session context injected",
             "user": "Trellis compact breadcrumb",

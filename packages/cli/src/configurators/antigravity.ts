@@ -36,6 +36,13 @@ export function collectAntigravityTemplates(): Map<string, string> {
     timeout: 10,
   };
   const events = {
+    SessionStart: [
+      {
+        type: "command",
+        command: "node .trellis/scripts/project-facts.cjs antigravity",
+        timeout: 10,
+      },
+    ],
     PreToolUse: [
       {
         matcher: "^run_command$",

@@ -65,6 +65,22 @@ trellis init --pi -u alice -t market:python-cli --workflow market-tdd
 
 任务目录里的 `prd.md` 记录需求和验收条件，复杂任务还会有 `design.md` 和 `implement.md`。收尾时，Claude Code 可运行 `/trellis:finish-work`，Pi 可运行 `/trellis-finish-work`。归档任务后再写开发日志。
 
+### 让新会话记住项目约束
+
+例如，告诉助手：“这个项目的登录测试只能用本地样本，不能连接生产库。”助手可以把这条长期约束保存在本机。以后在同一项目里开新会话，支持启动注入的客户端会收到已保存的约束。想确认助手有没有记下来，或希望自己管理，可以在项目根目录运行：
+
+```bash
+trellis mem facts list
+trellis mem facts add login-test user "登录测试只能用本地样本，不能连接生产库。"
+trellis mem facts context
+```
+
+`list` 查看全部记录和当前版本号，`context` 预览新会话能收到的内容。纠正时用 `trellis mem facts correct <键> <版本号> user "新内容"`，删除时用 `trellis mem facts forget <键> <版本号>`。每次修改前先用 `list` 查最新版本号，避免覆盖其他会话的修改。
+
+记录保存在 `.trellis/.memory/`，默认不提交到 Git，也不会同步到其他电脑。不要写入密码、令牌或连接串。项目记忆不能代替访问授权。
+
+Kimi 需要通过启动工作流读取；Grok 终端由项目规则引导助手读取；DeepSeek Harness 的自动注入依赖 Hook 桥接。已有项目请先按[升级说明](#升级已有项目)更新项目文件。
+
 ### 找回当时的决定
 
 ```bash

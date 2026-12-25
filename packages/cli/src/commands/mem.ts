@@ -18,6 +18,7 @@
  */
 
 import * as os from "node:os";
+import { projectFacts } from "./project-facts.js";
 import * as path from "node:path";
 
 import {
@@ -598,6 +599,9 @@ function cmdHelp(): void {
 commands:
   recall <query>                find project documents (default 3 hits)
   read <ref...>                 expand refs copied from recall (one batch budget)
+  facts list|context|on|off     local project facts, independent of session history
+  facts add KEY SOURCE TEXT     SOURCE: user, requested, confirmed
+  facts correct KEY REV SOURCE TEXT | facts forget KEY REV (REV from facts list)
   list                          list sessions (default if no command)
   search <keyword>              find sessions whose contents match keyword
   context <session-id>          drill-down: top-N hit turns + surrounding context
@@ -650,6 +654,11 @@ organize selected history:
 // ---------- entry ----------
 
 export function runMem(args: readonly string[]): void {
+  if (args[0] === "facts") {
+    const result = projectFacts(process.cwd(), args.slice(1));
+    if (result) console.log(result);
+    return;
+  }
   const argv = parseArgv(args);
   if (
     argv.flags.help ||

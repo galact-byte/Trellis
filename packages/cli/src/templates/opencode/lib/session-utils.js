@@ -379,6 +379,14 @@ export function buildSessionContext(ctx, platformInput = null) {
 Trellis compact SessionStart context. Use it to orient the session; load details on demand.
 </session-context>`)
   parts.push(FIRST_REPLY_NOTICE)
+  if (existsSync(join(directory, '.trellis/.memory/facts.json'))) {
+    try {
+      const facts = execFileSync('node', [join(directory, '.trellis/scripts/project-facts.cjs')], {
+        encoding: 'utf8', timeout: 1000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+      })
+      if (facts) parts.push(facts)
+    } catch { /* Optional project facts must not block startup. */ }
+  }
 
   const legacyWarning = checkLegacySpec(directory, config)
   if (legacyWarning) {
