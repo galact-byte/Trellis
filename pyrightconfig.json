@@ -7,6 +7,10 @@
   "exclude": ["**/node_modules", "**/__pycache__", "dist"],
   "executionEnvironments": [
     {
+      "root": ".claude/hooks",
+      "extraPaths": [".trellis/scripts"]
+    },
+    {
       "root": "packages/cli/src/templates/shared-hooks",
       "extraPaths": ["packages/cli/src/templates/trellis/scripts"]
     }
