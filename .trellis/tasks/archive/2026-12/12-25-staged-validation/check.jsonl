@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/cli/backend/release-process.md", "reason": "核对正式发布与预发布约束，以本仓库实际包名和工作流为准"}
+{"file": ".trellis/tasks/12-25-staged-validation/research/baseline.md", "reason": "对照检查基线和三次调度失败证据"}

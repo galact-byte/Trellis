@@ -1,0 +1,2 @@
+{"file":".trellis/spec/cli/backend/trellis-core-sdk.md","reason":"核对 SDK 与 CLI 输出边界"}
+{"file":".trellis/spec/core/backend/index.md","reason":"核对 Core 回归要求"}

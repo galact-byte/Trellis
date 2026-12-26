@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/cli/unit-test/conventions.md", "reason": "回归与隔离要求"}
+{"file": ".trellis/spec/cli/backend/commands-update.md", "reason": "升级和用户修改保护"}
