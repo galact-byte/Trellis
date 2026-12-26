@@ -1,0 +1,8 @@
+{
+  "version": "0.11.3",
+  "description": "修复多平台会话绑定及同一频道并发写入问题。",
+  "breaking": false,
+  "recommendMigrate": false,
+  "changelog": "修复多平台会话绑定及同一频道并发写入问题。",
+  "migrations": []
+}

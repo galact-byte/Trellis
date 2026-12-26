@@ -127,18 +127,25 @@ type MaxThinkingInternals = Pick<
   "buildPiArgs" | "resolveRunCfg" | "splitModelThinking"
 >;
 
+const compiledExtensions = new Map<string, vm.Script>();
+
 function evaluateExtension<T>(
   source: string,
   cwd: string,
   env: NodeJS.ProcessEnv,
 ): T {
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: {
-      esModuleInterop: true,
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText;
+  let compiled = compiledExtensions.get(source);
+  if (!compiled) {
+    const { outputText } = ts.transpileModule(source, {
+      compilerOptions: {
+        esModuleInterop: true,
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+      },
+    });
+    compiled = new vm.Script(outputText);
+    compiledExtensions.set(source, compiled);
+  }
   const require = createRequire(import.meta.url);
   const moduleObject: { exports: Record<string, unknown> } = { exports: {} };
   const sandboxProcess = Object.create(process) as NodeJS.Process;
@@ -157,9 +164,20 @@ function evaluateExtension<T>(
     process: sandboxProcess,
     require,
   });
-  vm.runInContext(compiled, sandbox);
+  compiled.runInContext(sandbox);
   return moduleObject.exports as T;
 }
+
+it("compiles identical extension sources once without sharing sandbox state", () => {
+  const source = "module.exports = { cwd: process.cwd() }";
+  const one = evaluateExtension<{ cwd: string }>(source, "first", {});
+  const script = compiledExtensions.get(source);
+  expect(script).toBeDefined();
+  const two = evaluateExtension<{ cwd: string }>(source, "second", {});
+  expect(one.cwd).toBe("first");
+  expect(two.cwd).toBe("second");
+  expect(compiledExtensions.get(source)).toBe(script);
+});
 
 it.each([
   "success",

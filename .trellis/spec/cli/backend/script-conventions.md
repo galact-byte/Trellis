@@ -1691,8 +1691,7 @@ Staging `.trellis/` is only ever allowed via one of two precise routes:
 
 1. **`common/safe_commit.py`'s precise allowlist** — for all Python auto-commits
    (`add_session.py`, `task.py archive`).
-2. **`release.js`'s precise pathspec** — for release commits. The pre-release
-   sweep MUST exclude `.trellis/` (see `release-process.md`).
+2. **发布提交**仅允许 `release.js` 暂存两份包清单；已有暂存内容时中止，不收录 `.trellis/`。见 `release-process.md`。
 
 For a human/AI assembling an ad-hoc commit: `git status` first, then
 `git add <path>` per file. Never blanket-stage.
@@ -1706,7 +1705,7 @@ propagate to the others:
 | Trigger | Site | Staging route |
 |---|---|---|
 | Session auto-commit | `add_session.py:_auto_commit_workspace` | `safe_trellis_paths_to_add` (Python) |
-| Release pre-commit | `release.js` "chore: pre-release updates" | `git add -A` pathspec (Node) |
+| 发布提交 | `release.js` | 显式指定 CLI 和 Core 的 `package.json` |
 | Ad-hoc human/AI commit | manual `git add -A` / `git add .` | none — pure behavior |
 
 v0.5.14 fixed only the `task.py archive` symptom (`safe_archive_paths_to_add`).

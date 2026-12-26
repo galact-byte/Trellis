@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clearManifestCache } from "../src/migrations/index.js";
 import { getAllScripts } from "../src/templates/trellis/index.js";
+import { pristineProject } from "./fixtures/pristine.js";
 
 afterEach(() => {
   clearManifestCache();
@@ -50,6 +51,7 @@ describe("regression: task.py rename rewrites every reference in one pass", () =
       [path.join(".trellis", "scripts", "task.py"), ...args],
       { cwd: tmpDir, encoding: "utf-8" },
     );
+    if (proc.error) throw proc.error;
     return {
       status: proc.status,
       stdout: proc.stdout ?? "",
@@ -208,7 +210,8 @@ describe("regression: task.py rename rewrites every reference in one pass", () =
       ].join("\n"),
     );
 
-    expect(runTask("rename", target, "renamed").status).toBe(0);
+    const result = runTask("rename", target, "renamed");
+    expect(result.status, result.stderr).toBe(0);
 
     const renamed = `${datePrefix}-renamed`;
     const after = fs.readFileSync(
@@ -302,7 +305,8 @@ describe("regression: task.py rename rewrites every reference in one pass", () =
 
   it("[task-rename] refuses to rename an archived task", () => {
     const target = create("target");
-    expect(runTask("archive", target, "--no-commit").status).toBe(0);
+    const archived = runTask("archive", target, "--no-commit");
+    expect(archived.status, archived.stderr).toBe(0);
 
     const r = runTask(
       "rename",
@@ -345,14 +349,23 @@ describe("regression: a linked worktree inherits developer identity", () => {
     }
   }
 
-  /** A committed repo at `mainDir` plus a linked worktree at `worktreeDir`. */
-  function buildRepo(developerName: string | null): void {
+  const prepareMain = pristineProject((mainDir) => {
     writeScripts(mainDir);
     fs.writeFileSync(
       path.join(mainDir, ".gitignore"),
       ".trellis/.developer\n",
       "utf-8",
     );
+    git(mainDir, "init", "-q", "-b", "main", ".");
+    git(mainDir, "config", "user.email", "test@example.com");
+    git(mainDir, "config", "user.name", "test");
+    git(mainDir, "add", "-A");
+    git(mainDir, "commit", "-qm", "init");
+  });
+
+  // Worktree links contain absolute paths and must be created in the final checkout.
+  async function buildRepo(developerName: string | null): Promise<void> {
+    await prepareMain(mainDir);
     if (developerName !== null) {
       fs.writeFileSync(
         path.join(mainDir, ".trellis", ".developer"),
@@ -360,11 +373,6 @@ describe("regression: a linked worktree inherits developer identity", () => {
         "utf-8",
       );
     }
-    git(mainDir, "init", "-q", "-b", "main", ".");
-    git(mainDir, "config", "user.email", "test@example.com");
-    git(mainDir, "config", "user.name", "test");
-    git(mainDir, "add", "-A");
-    git(mainDir, "commit", "-qm", "init");
     git(mainDir, "worktree", "add", "-q", worktreeDir, "-b", "wt");
   }
 
@@ -437,8 +445,8 @@ describe("regression: a linked worktree inherits developer identity", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("[worktree-identity] create/list/start work in a fresh worktree with no manual setup", () => {
-    buildRepo("main-dev");
+  it("[worktree-identity] create/list/start work in a fresh worktree with no manual setup", async () => {
+    await buildRepo("main-dev");
 
     // The premise: git did not carry the gitignored identity file across.
     expect(
@@ -468,8 +476,8 @@ describe("regression: a linked worktree inherits developer identity", () => {
     ).toBe(false);
   });
 
-  it("[worktree-identity] a later main-checkout change is picked up, because nothing was copied", () => {
-    buildRepo("main-dev");
+  it("[worktree-identity] a later main-checkout change is picked up, because nothing was copied", async () => {
+    await buildRepo("main-dev");
     expect(createTask(worktreeDir, "first").status).toBe(0);
     expect(assigneeOf(worktreeDir, "first")).toBe("main-dev");
 
@@ -483,8 +491,8 @@ describe("regression: a linked worktree inherits developer identity", () => {
     expect(assigneeOf(worktreeDir, "second")).toBe("renamed-dev");
   });
 
-  it("[worktree-identity] precedence: --assignee > TRELLIS_DEVELOPER > local file > main checkout", () => {
-    buildRepo("main-dev");
+  it("[worktree-identity] precedence: --assignee > TRELLIS_DEVELOPER > local file > main checkout", async () => {
+    await buildRepo("main-dev");
 
     // 4. main checkout, in the worktree that has no file of its own
     expect(createTask(worktreeDir, "inherit").status).toBe(0);
@@ -515,8 +523,8 @@ describe("regression: a linked worktree inherits developer identity", () => {
     expect(assigneeOf(worktreeDir, "flag")).toBe("flag-dev");
   });
 
-  it("[worktree-identity] the env var alone is enough in the main checkout too", () => {
-    buildRepo(null);
+  it("[worktree-identity] the env var alone is enough in the main checkout too", async () => {
+    await buildRepo(null);
     expect(
       createTask(mainDir, "envonly", [], { TRELLIS_DEVELOPER: "env-dev" })
         .status,
@@ -524,16 +532,16 @@ describe("regression: a linked worktree inherits developer identity", () => {
     expect(assigneeOf(mainDir, "envonly")).toBe("env-dev");
   });
 
-  it("[worktree-identity] a whitespace-only env var does not count as an identity", () => {
-    buildRepo("main-dev");
+  it("[worktree-identity] a whitespace-only env var does not count as an identity", async () => {
+    await buildRepo("main-dev");
     expect(
       createTask(worktreeDir, "blank", [], { TRELLIS_DEVELOPER: "   " }).status,
     ).toBe(0);
     expect(assigneeOf(worktreeDir, "blank")).toBe("main-dev");
   });
 
-  it("[worktree-identity] with no identity anywhere, the error names all three sources", () => {
-    buildRepo(null);
+  it("[worktree-identity] with no identity anywhere, the error names all three sources", async () => {
+    await buildRepo(null);
 
     for (const cwd of [mainDir, worktreeDir]) {
       const created = createTask(cwd, "nobody");
@@ -555,8 +563,8 @@ describe("regression: a linked worktree inherits developer identity", () => {
     }
   });
 
-  it("[worktree-identity] a linked worktree of a bare repo inherits nothing", () => {
-    buildRepo("main-dev");
+  it("[worktree-identity] a linked worktree of a bare repo inherits nothing", async () => {
+    await buildRepo("main-dev");
     const bareDir = path.join(tmpDir, "bare.git");
     const bareWt = path.join(tmpDir, "bare-wt");
     git(tmpDir, "clone", "-q", "--bare", mainDir, bareDir);
@@ -569,11 +577,11 @@ describe("regression: a linked worktree inherits developer identity", () => {
     expect(created.stderr).not.toContain("Traceback");
   });
 
-  it("[worktree-identity] a bare repo nested inside an unrelated checkout does not leak that checkout's identity", () => {
+  it("[worktree-identity] a bare repo nested inside an unrelated checkout does not leak that checkout's identity", async () => {
     // Deriving the main root as the parent of `--git-common-dir` picks up
     // `outer/` here — a real checkout with a real `.developer` — so the wrong
     // answer looks exactly like a right one. git must name the main worktree.
-    buildRepo("main-dev");
+    await buildRepo("main-dev");
     const outerDir = path.join(tmpDir, "outer");
     fs.mkdirSync(path.join(outerDir, ".trellis"), { recursive: true });
     fs.writeFileSync(

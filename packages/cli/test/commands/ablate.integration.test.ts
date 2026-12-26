@@ -21,6 +21,7 @@ vi.mock("node:child_process", () => ({
 
 import { ablate, restore } from "../../src/commands/ablate.js";
 import { init } from "../../src/commands/init.js";
+import { pristineProject } from "../fixtures/pristine.js";
 import {
   ABLATION_STATE_ROOT_ENV,
   fingerprintPath,
@@ -77,9 +78,13 @@ describe("ablate()/restore() integration", () => {
     fs.rmSync(stateRoot, { recursive: true, force: true });
   });
 
-  async function initialize(): Promise<void> {
-    fs.writeFileSync(path.join(projectDir, "application.txt"), "unchanged\n");
+  const prepareInstalled = pristineProject(async (cwd) => {
+    fs.writeFileSync(path.join(cwd, "application.txt"), "unchanged\n");
     await init({ yes: true, codex: true, claude: true, force: true });
+  });
+
+  function initialize(): Promise<void> {
+    return prepareInstalled(projectDir);
   }
 
   function projectFingerprint(): PathFingerprint {

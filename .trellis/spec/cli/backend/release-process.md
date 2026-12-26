@@ -10,8 +10,8 @@ Trellis publishes two npm packages from one git tag:
 
 | Package | Role | Published by |
 |---|---|---|
-| `@mindfoldhq/trellis` | User-facing CLI | GitHub Actions only |
-| `@mindfoldhq/trellis-core` | Programmatic core APIs used by the CLI and external integrations | GitHub Actions only |
+| `@galact-byte/trellis` | 用户使用的 CLI | GitHub Actions |
+| `@galact-byte/trellis-core` | CLI 与外部集成使用的核心 API | GitHub Actions |
 
 The package pair is version-locked. Every published version must exist for both packages with the exact same version and npm dist-tag.
 
@@ -28,8 +28,8 @@ If a CI publish looks partial or inconsistent:
 1. Inspect the GitHub Actions publish run.
 2. Verify public npm visibility:
    ```bash
-   npm view @mindfoldhq/trellis@<version> version dist-tags --json --registry=https://registry.npmjs.org/
-   npm view @mindfoldhq/trellis-core@<version> version dist-tags --json --registry=https://registry.npmjs.org/
+   npm view @galact-byte/trellis@<version> version dist-tags --json --registry=https://registry.npmjs.org/
+   npm view @galact-byte/trellis-core@<version> version dist-tags --json --registry=https://registry.npmjs.org/
    ```
 3. Fix the workflow or release scripts.
 4. Re-run the CI path or move the tag after the fix when the same version is still the intended release artifact.
@@ -52,7 +52,7 @@ node packages/cli/scripts/release-preflight.js verify-npm --package all
 | Shared tag | Git tag `v<version>` must match both package versions. |
 | Shared npm dist-tag | `beta` for `-beta.N`, `rc` for `-rc.N`, `alpha` for `-alpha.N`, `latest` for GA. |
 | Source dependency | CLI source depends on core with `workspace:*`. |
-| Packed dependency | Published CLI package must depend on `@mindfoldhq/trellis-core` with the exact release version. |
+| 打包依赖 | CLI 发布包必须依赖相同精确版本的 `@galact-byte/trellis-core`。 |
 
 `packages/cli/scripts/release-preflight.js` is the source of truth for these checks.
 
@@ -157,15 +157,9 @@ Any `FAIL` line means: `cd <submodule> && git checkout -B main && git push origi
 
 > **Incident note (2026-06, v0.6.4).** `marketplace/workflows/native/workflow.md` was touched as a parity mirror for a bundled template edit, committed in-submodule, and pointer-bumped in the main repo — but the submodule itself was never pushed to its `origin/main`. `pnpm release` happily tagged `v0.6.4`; CI fetched the new tag, tried to materialise the marketplace pointer `680bcbb`, and died at checkout. Fix took two commands (`git -C marketplace push origin main` + `gh run rerun --failed`) but the failure mode is invisible from main-repo `git status` (the submodule is "clean" locally), which is exactly why the verify step above is mandatory and not advisory.
 
-### Contract: the pre-release sweep MUST exclude `.trellis/`
+### 发布提交的暂存边界
 
-The pre-release `git add` in `release.js` (the `chore: pre-release updates`
-commit) **must** exclude `.trellis/` from its pathspec, alongside `docs-site`
-and `marketplace`:
-
-```js
-run("git add -A -- ':!docs-site' ':!marketplace' ':!.trellis'");
-```
+先单独提交发布内容和根目录 `CHANGELOG.md`，保留形如 `## 1.2.3（日期）` 的唯一标题和非空正文。`release.js` 检查已有暂存内容和待发布的跟踪文件，拒绝带入无关修改。脚本仅从 `packages/cli` 运行 `git add package.json ../core/package.json`，不得自动收集未跟踪文件、`.trellis/`、`docs-site` 或 `marketplace`。
 
 `.trellis/tasks/` is not gitignored, so a blanket `git add -A` sweeps in any
 dirty in-progress task dirs, workspace journal drafts, and runtime artifacts
@@ -215,21 +209,15 @@ pnpm release:rc
 pnpm release:promote
 ```
 
-`packages/cli/scripts/release.js` runs:
+### 本地与远端验证契约
 
-1. `check-manifest-continuity`
-2. `check-docs-changelog --type beta|rc|promote` for prerelease/promotion tracks
-3. core tests
-4. CLI tests
-5. pre-release commit excluding `docs-site`, `marketplace`, and `.trellis`
-6. `bump-versions.js <type>` to update both package versions together
-7. `release-preflight check-versions`
-8. version commit with the version string as the commit message
-9. git tag `v<version>`
-10. push branch and tags
-11. GitHub Actions publish workflow builds, tests, packs, publishes, and verifies both packages
-
-The release script does not publish locally. The pushed tag is what starts official npm publication.
+- **适用范围**：根目录 Husky 钩子处理日常提交；正式版、预发布、手工标签及 GitHub Release 发布必须取得同一提交的远端 CI 证据。`publish.yml` 的手动触发只演练。
+- **入口**：`pnpm check:staged` 检查索引，`pnpm check:full` 在独立快照验证 HEAD，`pnpm check:status` 查看结果。`pnpm release` 或对应版本命令检查迁移连续性、预发布文档和版本说明，同步调整双包、校验并提交，仅推当前分支。`main` 用于正式版和转正，beta/rc 使用非 main 分支。
+- **数据与状态**：按索引路径、文件模式和内容分级。仅明确列出的根目录说明及纯版本元数据走快速路径。TS 静态关联、Python 编译与模板回归失败阻断提交。GitNexus 只能扩大检查；重型套件、部分暂存和不确定覆盖交给后台。`.git/trellis-checks/` 按树和运行环境记录队列、心跳、日志与结果；同树包含锁文件和子模块指针。只复用成功结果或等待正在运行的同一任务。失败或中断后检查日志，补齐本地依赖和子模块再重试。
+- **继续发布**：在原版本提交执行 `pnpm release:resume`，使用已认证的 `gh` 查看 `galact-byte/Trellis` 的 `ci.yml`。远端分支头、HEAD、双包版本和 CI 提交必须一致；只推 `v<version>`。若未自动触发，在 Actions 选择该分支手动运行 **CI**。推标签后，发布工作流再次核对提交，不信任本地缓存。
+- **通过与例外**：Linux `build`、Windows 和 macOS 两个 `platform-hooks` 作业均成功为通过。唯一例外：macOS 为 `cancelled`、`runner_id=0`、机器名为空、步骤为空、创建到结束至少 900 秒，且检查注释明确报告托管机器未分配。标记“跳过（未验证）”，其余作业仍须成功。按提示可单独补跑 macOS；多次尝试取各作业最新记录。
+- **失败处理**：PR、缺失证据、人工取消、实际超时、测试失败、访问 GitHub 出错均不能放行。修复后重查同一提交；误用 `pnpm release` 会再升版，续发应使用 `pnpm release:resume`。禁止用 `git push --tags` 一并推送其他标签。
+- **必测**：`pnpm test:checks` 在临时仓库验证真实提交、后台重试、双包升版、精确推标签，并覆盖 899/900 秒边界、分支与 SHA 错位、部分重跑和手动演练。
 
 ---
 
@@ -239,16 +227,11 @@ The release script does not publish locally. The pushed tag is what starts offic
 
 Required order:
 
-1. install dependencies
-2. `release-preflight check-versions --require-tag`
-3. `pnpm typecheck`
-4. `pnpm test`
-5. `pnpm build`
-6. `release-preflight verify-packed-cli`
-7. `release-preflight publish-plan --github`
-8. publish `@mindfoldhq/trellis-core` if missing
-9. publish `@mindfoldhq/trellis` if missing
-10. `release-preflight verify-npm --package all`
+1. 实际发布运行 `node scripts/checks/release-ci.mjs`，再执行 `release-preflight check-versions --require-tag`。
+2. 锁定安装依赖，检查 TypeScript、Python，构建后分别跑 Core、CLI 全量测试。
+3. `release-preflight verify-packed-cli`，打包，生成 `publish-plan --github`，演练并校验产物。
+4. 按缺失状态先发布 `@galact-byte/trellis-core`，再发布 `@galact-byte/trellis`。
+5. `release-preflight verify-npm --package all`，标签推送触发时按 `CHANGELOG.md` 创建 GitHub Release。
 
 Core publishes first because the CLI package depends on the exact core version in the packed artifact.
 
@@ -282,7 +265,7 @@ the npm package contains it.
 Example for a built-in multi-file skill:
 
 ```bash
-pnpm --filter @mindfoldhq/trellis build
+pnpm --filter @galact-byte/trellis build
 
 cd packages/cli
 npm pack --dry-run --json | grep 'dist/templates/common/bundled-skills/<skill>/SKILL.md'

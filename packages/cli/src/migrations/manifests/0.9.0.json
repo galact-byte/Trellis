@@ -1,0 +1,8 @@
+{
+  "version": "0.9.0",
+  "description": "调整任务启动与归档行为，修复项目记忆检索和频道记录问题。",
+  "breaking": false,
+  "recommendMigrate": false,
+  "changelog": "调整任务启动与归档行为，修复项目记忆检索和频道记录问题。",
+  "migrations": []
+}

@@ -1,0 +1,8 @@
+{
+  "version": "0.11.2",
+  "description": "细化子代理派发条件，修复部分客户端绕过派发检查的问题。",
+  "breaking": false,
+  "recommendMigrate": false,
+  "changelog": "细化子代理派发条件，修复部分客户端绕过派发检查的问题。",
+  "migrations": []
+}

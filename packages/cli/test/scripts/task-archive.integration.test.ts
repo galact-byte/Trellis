@@ -22,6 +22,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { testPython } from "../test-python.js";
+import { pristineProject } from "../fixtures/pristine.js";
 
 const TEMPLATE_SCRIPTS = path.resolve(
   __dirname,
@@ -103,9 +104,10 @@ function runArchive(repo: string, taskName: string): void {
 describe.skipIf(!hasPython())("task.py archive auto-commit", () => {
   let tmp: string;
 
+  const prepare = pristineProject(setupRepo);
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-archive-test-"));
-    setupRepo(tmp);
+    return prepare(tmp);
   });
 
   afterEach(() => {

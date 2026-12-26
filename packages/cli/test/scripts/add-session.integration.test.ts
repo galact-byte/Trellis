@@ -20,6 +20,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { testPython } from "../test-python.js";
+import { pristineProject } from "../fixtures/pristine.js";
 
 const TEMPLATE_SCRIPTS = path.resolve(
   __dirname,
@@ -222,12 +223,20 @@ function repairCommits(repo: string): void {
   fs.rmSync(path.join(repo, ".git", "hooks", "pre-commit"), { force: true });
 }
 
+// Keep the uncommitted and committed starting points distinct. Nested and
+// non-Git projects still stamp their own trees at the actual target path.
+const prepareRepo = pristineProject(setupRepo);
+const prepareWithTask = pristineProject((cwd) => {
+  setupRepo(cwd);
+  seedTask(cwd);
+});
+
 describe.skipIf(!hasPython)("add_session.py auto-commit", () => {
   let tmp: string;
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-session-test-"));
-    setupRepo(tmp);
+    return prepareRepo(tmp);
   });
 
   afterEach(() => {
@@ -454,8 +463,7 @@ describe.skipIf(!hasPython)("add_session.py commit evidence (R1)", () => {
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-session-evidence-"));
-    setupRepo(tmp);
-    seedTask(tmp);
+    return prepareWithTask(tmp);
   });
 
   afterEach(() => {
@@ -637,8 +645,7 @@ describe.skipIf(!hasPython)("add_session.py fingerprint date rollover", () => {
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-session-rollover-"));
-    setupRepo(tmp);
-    seedTask(tmp);
+    return prepareWithTask(tmp);
   });
 
   afterEach(() => {
@@ -728,8 +735,7 @@ describe.skipIf(!hasPython)("add_session.py retry convergence (R2-R5)", () => {
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-session-retry-"));
-    setupRepo(tmp);
-    seedTask(tmp);
+    return prepareWithTask(tmp);
   });
 
   afterEach(() => {
@@ -949,8 +955,7 @@ describe.skipIf(!hasPython)("add_session.py session numbering", () => {
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-session-number-"));
-    setupRepo(tmp);
-    seedTask(tmp);
+    return prepareWithTask(tmp);
   });
 
   afterEach(() => {

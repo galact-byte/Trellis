@@ -1,0 +1,8 @@
+{
+  "version": "0.11.1",
+  "description": "完善多平台技能发现、会话钩子和按路径注入规范。",
+  "breaking": false,
+  "recommendMigrate": false,
+  "changelog": "完善多平台技能发现、会话钩子和按路径注入规范。",
+  "migrations": []
+}

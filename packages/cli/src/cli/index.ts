@@ -2,23 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import chalk from "chalk";
 import { Command } from "commander";
-import { init } from "../commands/init.js";
-import { update } from "../commands/update.js";
-import { upgrade } from "../commands/upgrade.js";
-import { uninstall } from "../commands/uninstall.js";
-import { ablate, restore } from "../commands/ablate.js";
-import { runMem } from "../commands/mem.js";
-import {
-  runCreateWorkflowCommand,
-  runWorkflowCommand,
-  WorkflowCommandError,
-} from "../commands/workflow.js";
-import { registerChannelCommand } from "../commands/channel/index.js";
+import { addChannelCommand } from "./channel-command.js";
 import { DIR_NAMES } from "../constants/paths.js";
 import { PACKAGE_NAME, VERSION } from "../constants/version.js";
 import { compareVersions } from "../utils/compare-versions.js";
-import { getConfiguredPlatforms } from "../configurators/index.js";
-import { AI_TOOLS } from "../types/ai-tools.js";
 
 // Re-export for backwards compatibility (consumers should prefer constants/version.js)
 export { VERSION, PACKAGE_NAME };
@@ -211,6 +198,7 @@ program
         options.devin = true;
         delete options.windsurf;
       }
+      const { init } = await import("../commands/init.js");
       await init(options);
     } catch (error) {
       console.error(
@@ -235,6 +223,7 @@ program
   .option("--migrate", "Apply pending file migrations (renames/deletions)")
   .action(async (options: Record<string, unknown>) => {
     try {
+      const { update } = await import("../commands/update.js");
       await update({
         dryRun: options.dryRun as boolean,
         force: options.force as boolean,
@@ -265,6 +254,7 @@ program
   .option("--dry-run", "Print the install command without running it")
   .action(async (options: Record<string, unknown>) => {
     try {
+      const { upgrade } = await import("../commands/upgrade.js");
       await upgrade({
         tag: options.tag as string | undefined,
         dryRun: options.dryRun as boolean,
@@ -290,6 +280,7 @@ program
   .option("--dry-run", "List what would be removed without changing anything")
   .action(async (options: Record<string, unknown>) => {
     try {
+      const { uninstall } = await import("../commands/uninstall.js");
       await uninstall({
         yes: options.yes as boolean,
         dryRun: options.dryRun as boolean,
@@ -315,6 +306,7 @@ program
   .option("--dry-run", "Preview full ablation without changing files or state")
   .action(async (options: Record<string, unknown>) => {
     try {
+      const { ablate } = await import("../commands/ablate.js");
       await ablate({
         yes: options.yes as boolean,
         dryRun: options.dryRun as boolean,
@@ -338,6 +330,7 @@ program
   .option("--dry-run", "Preview restoration and check conflicts")
   .action(async (options: Record<string, unknown>) => {
     try {
+      const { restore } = await import("../commands/ablate.js");
       await restore({
         yes: options.yes as boolean,
         dryRun: options.dryRun as boolean,
@@ -365,8 +358,9 @@ program
     "[args...]",
     "subcommand and arguments (list|search|context|extract|projects|help)",
   )
-  .action((args: string[] = []) => {
+  .action(async (args: string[] = []) => {
     try {
+      const { runMem } = await import("../commands/mem.js");
       runMem(args);
     } catch (error) {
       console.error(
@@ -404,6 +398,8 @@ const workflowCommand = program
     "Save a template to the per-task library (.trellis/workflows/<id>.md) without touching workflow.md",
   )
   .action(async (options: Record<string, unknown>) => {
+    const { runWorkflowCommand, WorkflowCommandError } =
+      await import("../commands/workflow.js");
     try {
       await runWorkflowCommand({
         template: options.template as string | undefined,
@@ -444,6 +440,8 @@ workflowCommand
       options: { skipDefaults?: boolean },
     ): Promise<void> => {
       try {
+        const { runCreateWorkflowCommand } =
+          await import("../commands/workflow.js");
         await runCreateWorkflowCommand(workflowId, options);
       } catch (error) {
         console.error(
@@ -475,8 +473,11 @@ program
     "Show which AI platforms are configured (active) in the current project",
   )
   .option("--json", "Output machine-readable JSON")
-  .action((options: Record<string, unknown>) => {
+  .action(async (options: Record<string, unknown>) => {
     try {
+      const { getConfiguredPlatforms } =
+        await import("../configurators/index.js");
+      const { AI_TOOLS } = await import("../types/ai-tools.js");
       const configured = getConfiguredPlatforms(cwd);
       const platforms = [...configured].map((id) => ({
         id,
@@ -510,6 +511,14 @@ program
     }
   });
 
-registerChannelCommand(program);
+// Commander renders `help channel` without invoking preSubcommand hooks.
+// Use the token only as a loading hint; Commander still parses all arguments.
+if (process.argv.slice(2).includes("channel")) {
+  const { registerChannelCommand } =
+    await import("../commands/channel/index.js");
+  registerChannelCommand(program);
+} else {
+  addChannelCommand(program);
+}
 
-program.parse();
+await program.parseAsync();

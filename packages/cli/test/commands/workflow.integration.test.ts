@@ -37,6 +37,7 @@ vi.mock("node:child_process", () => ({
 }));
 
 import { init } from "../../src/commands/init.js";
+import { pristineProject } from "../fixtures/pristine.js";
 import { update } from "../../src/commands/update.js";
 import {
   runCreateWorkflowCommand,
@@ -200,9 +201,11 @@ describe("trellis workflow integration", () => {
     expect(loadHashes(tmpDir)[PATHS.WORKFLOW_GUIDE_FILE]).toBeTruthy();
   });
 
+  const prepareNative = pristineProject(() => init({ yes: true }));
+
   it("trellis workflow --template tdd writes marketplace content and removes the hash", async () => {
     stubMarketplaceFetch();
-    await init({ yes: true });
+    await prepareNative(tmpDir);
     expect(loadHashes(tmpDir)[PATHS.WORKFLOW_GUIDE_FILE]).toBeTruthy();
 
     await runWorkflowCommand({ template: "tdd" });
@@ -310,7 +313,7 @@ describe("trellis workflow integration", () => {
 
   it("workflow create rejects unsafe ids and preserves an existing variant", async () => {
     stubMarketplaceFetch();
-    await init({ yes: true });
+    await prepareNative(tmpDir);
 
     await expect(
       runCreateWorkflowCommand("../outside", { skipDefaults: true }),
@@ -334,7 +337,7 @@ describe("trellis workflow integration", () => {
 
   it("non-interactive run with a locally-modified workflow.md fails without --force", async () => {
     stubMarketplaceFetch();
-    await init({ yes: true });
+    await prepareNative(tmpDir);
 
     const wfPath = path.join(tmpDir, PATHS.WORKFLOW_GUIDE_FILE);
     fs.writeFileSync(wfPath, "# My custom edits", "utf-8");
@@ -363,7 +366,7 @@ describe("trellis workflow integration", () => {
 
   it("explicit --template run with a locally-modified workflow.md fails even when stdin is a TTY", async () => {
     stubMarketplaceFetch();
-    await init({ yes: true });
+    await prepareNative(tmpDir);
 
     const wfPath = path.join(tmpDir, PATHS.WORKFLOW_GUIDE_FILE);
     fs.writeFileSync(wfPath, "# My custom edits", "utf-8");
@@ -389,7 +392,7 @@ describe("trellis workflow integration", () => {
 
   it("--create-new writes .new file and never touches workflow.md or hash", async () => {
     stubMarketplaceFetch();
-    await init({ yes: true });
+    await prepareNative(tmpDir);
 
     const wfPath = path.join(tmpDir, PATHS.WORKFLOW_GUIDE_FILE);
     const originalContent = fs.readFileSync(wfPath, "utf-8");
@@ -424,7 +427,7 @@ describe("trellis workflow integration", () => {
 
   it("--save tdd writes the library file; workflow.md and .template-hashes.json stay byte-unchanged", async () => {
     stubMarketplaceFetch();
-    await init({ yes: true });
+    await prepareNative(tmpDir);
 
     const wfPath = path.join(tmpDir, PATHS.WORKFLOW_GUIDE_FILE);
     const hashesPath = path.join(tmpDir, ".trellis", ".template-hashes.json");
@@ -444,7 +447,7 @@ describe("trellis workflow integration", () => {
 
   it("--save on an existing library file errors without --force and overwrites with it", async () => {
     stubMarketplaceFetch();
-    await init({ yes: true });
+    await prepareNative(tmpDir);
 
     const libPath = path.join(tmpDir, ".trellis", "workflows", "tdd.md");
     fs.mkdirSync(path.dirname(libPath), { recursive: true });
@@ -466,7 +469,7 @@ describe("trellis workflow integration", () => {
 
   it("--save warns on stderr for a variant missing workflow-state blocks but still writes the file", async () => {
     stubMarketplaceFetch();
-    await init({ yes: true });
+    await prepareNative(tmpDir);
 
     // TDD_CONTENT carries only [workflow-state:in_progress] and no #### X.Y
     // heading — the other five statuses must be reported as missing.
@@ -487,7 +490,7 @@ describe("trellis workflow integration", () => {
 
   it("--save native emits no marker warning (all parser markers present)", async () => {
     stubMarketplaceFetch();
-    await init({ yes: true });
+    await prepareNative(tmpDir);
 
     const stderr = captureStderr();
     await runWorkflowCommand({ save: "native" });
@@ -503,7 +506,7 @@ describe("trellis workflow integration", () => {
 
   it("--save cannot be combined with --template or --create-new", async () => {
     stubMarketplaceFetch();
-    await init({ yes: true });
+    await prepareNative(tmpDir);
 
     await expect(
       runWorkflowCommand({ save: "tdd", template: "tdd" }),
@@ -518,7 +521,7 @@ describe("trellis workflow integration", () => {
 
   it("--save with an invalid (path-escaping) id fails before any resolve/fetch", async () => {
     stubMarketplaceFetch();
-    await init({ yes: true });
+    await prepareNative(tmpDir);
 
     const fetchMock = vi.mocked(globalThis.fetch);
     fetchMock.mockClear();
@@ -532,7 +535,7 @@ describe("trellis workflow integration", () => {
 
   it("--list shows saved library ids in a Library section", async () => {
     stubMarketplaceFetch();
-    await init({ yes: true });
+    await prepareNative(tmpDir);
     captureStderr();
     await runWorkflowCommand({ save: "tdd" });
 
@@ -554,7 +557,7 @@ describe("trellis workflow integration", () => {
 
   it("trellis update leaves saved library files intact", async () => {
     stubMarketplaceFetch();
-    await init({ yes: true });
+    await prepareNative(tmpDir);
     captureStderr();
     await runWorkflowCommand({ save: "tdd" });
 
@@ -569,7 +572,7 @@ describe("trellis workflow integration", () => {
 
   it("trellis update after switching to tdd does not silently restore native workflow", async () => {
     stubMarketplaceFetch();
-    await init({ yes: true });
+    await prepareNative(tmpDir);
     await runWorkflowCommand({ template: "tdd" });
 
     const wfPath = path.join(tmpDir, PATHS.WORKFLOW_GUIDE_FILE);

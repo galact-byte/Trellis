@@ -1,4 +1,4 @@
-import { execSync, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -96,6 +96,18 @@ describe("regression: current-task path normalization", () => {
      *  running this suite inside any AI host exports one, and the hooks check
      *  that family before falling back to their own script path. Matched by
      *  suffix rather than listed, so a new host cannot quietly break this. */
+    function startIssue(): string {
+      return execFileSync(
+        pythonCmd,
+        [
+          path.join(tmpDir, ".trellis", "scripts", "task.py"),
+          "start",
+          ".trellis/tasks/issue-106",
+        ],
+        { cwd: tmpDir, encoding: "utf-8", env: hookEnv() },
+      );
+    }
+
     function hookEnv(): NodeJS.ProcessEnv {
       return Object.fromEntries(
         Object.entries(sessionEnv()).filter(
@@ -245,8 +257,9 @@ describe("regression: current-task path normalization", () => {
               tool_input: { command },
             };
 
-        const hookOutput = execSync(
-          `${pythonCmd} ${JSON.stringify(path.join(tmpDir, hookPath))}`,
+        const hookOutput = execFileSync(
+          pythonCmd,
+          [path.join(tmpDir, hookPath)],
           {
             cwd: tmpDir,
             input: JSON.stringify(payload),
@@ -276,10 +289,7 @@ describe("regression: current-task path normalization", () => {
         ) as { context_key: string };
         expect(ticket.context_key).toBeTruthy();
 
-        const startOutput = execSync(
-          `${pythonCmd} ${JSON.stringify(path.join(tmpDir, ".trellis", "scripts", "task.py"))} start ${JSON.stringify(".trellis/tasks/issue-106")}`,
-          { cwd: tmpDir, encoding: "utf-8", env: hookEnv() },
-        );
+        const startOutput = startIssue();
         expect(startOutput).toContain(`Source: session:${ticket.context_key}`);
         expect(
           fs.existsSync(
@@ -317,8 +327,9 @@ describe("regression: current-task path normalization", () => {
               needle: "Issue 106 task",
             };
         writeSharedHook(contextHook.path, contextHook.name);
-        const contextOutput = execSync(
-          `${pythonCmd} ${JSON.stringify(path.join(tmpDir, contextHook.path))}`,
+        const contextOutput = execFileSync(
+          pythonCmd,
+          [path.join(tmpDir, contextHook.path)],
           {
             cwd: tmpDir,
             input: JSON.stringify({
@@ -372,20 +383,17 @@ describe("regression: current-task path normalization", () => {
 
       // Two windows, same repo, same subcommand, both tickets fresh.
       for (const sessionId of ["window-a", "window-b"]) {
-        execSync(
-          `${pythonCmd} ${JSON.stringify(path.join(tmpDir, hookPath))}`,
-          {
+        execFileSync(pythonCmd, [path.join(tmpDir, hookPath)], {
+          cwd: tmpDir,
+          input: JSON.stringify({
+            session_id: sessionId,
             cwd: tmpDir,
-            input: JSON.stringify({
-              session_id: sessionId,
-              cwd: tmpDir,
-              tool_name: "Bash",
-              tool_input: { command },
-            }),
-            encoding: "utf-8",
-            env: hookEnv(),
-          },
-        );
+            tool_name: "Bash",
+            tool_input: { command },
+          }),
+          encoding: "utf-8",
+          env: hookEnv(),
+        });
       }
       expect(
         fs.readdirSync(
@@ -393,10 +401,7 @@ describe("regression: current-task path normalization", () => {
         ),
       ).toHaveLength(2);
 
-      const startOutput = execSync(
-        `${pythonCmd} ${JSON.stringify(path.join(tmpDir, ".trellis", "scripts", "task.py"))} start ${JSON.stringify(".trellis/tasks/issue-106")}`,
-        { cwd: tmpDir, encoding: "utf-8", env: hookEnv() },
-      );
+      const startOutput = startIssue();
       // Degraded, never a guess: two candidate keys means neither wins.
       expect(startOutput).not.toContain("Source: session:");
       expect(
@@ -479,10 +484,7 @@ describe("regression: current-task path normalization", () => {
         }),
       );
 
-      const startOutput = execSync(
-        `${pythonCmd} ${JSON.stringify(path.join(tmpDir, ".trellis", "scripts", "task.py"))} start ${JSON.stringify(".trellis/tasks/issue-106")}`,
-        { cwd: tmpDir, encoding: "utf-8", env: hookEnv() },
-      );
+      const startOutput = startIssue();
       expect(startOutput).toContain("Source: session:cursor_legacy-window");
     });
   });

@@ -1,4 +1,4 @@
-import { execSync, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -143,7 +143,7 @@ export function taskRepoFixture(root: () => string) {
     envOverrides: NodeJS.ProcessEnv = {},
   ): string {
     const scriptPath = path.join(root(), relativeScriptPath);
-    return execSync(`${pythonCmd} ${JSON.stringify(scriptPath)}`, {
+    return execFileSync(pythonCmd, [scriptPath], {
       cwd: root(),
       input,
       encoding: "utf-8",

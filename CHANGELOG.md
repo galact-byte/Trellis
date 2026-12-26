@@ -1,5 +1,15 @@
 # 更新日志
 
+## 0.12.1（2026-12-26）
+
+- `trellis --version`、`trellis mem facts list` 等命令只加载所需模块，减少启动等待，尤其是在 Windows 上。
+- 修复 `trellis update` 仅修复模板记录时，把项目自行添加的内容误记为模板的问题。涉及 `AGENTS.md`、`.github/copilot-instructions.md` 和 `.trellis/config.yaml`。正常更新托管区块时仍会记录实际写入结果。
+- 补齐历史版本的更新说明，跨版本升级时可以查看中间版本的变化。
+
+参与 Trellis 仓库开发时，提交检查会按暂存内容选择检查范围。普通文档修改不再等待全量测试，Windows 后台验证也不再反复弹出控制台窗口。可运行 `pnpm check:status` 查看进度。
+
+[完整变更](https://github.com/galact-byte/Trellis/compare/v0.12.0...v0.12.1)
+
 ## 0.12.0（2026-12-25）
 
 新增项目记忆。比如，登录测试只能使用本地样本，这类长期约束现在可以保存在项目里，换会话后继续使用，不必每次重新交代。记录只保存在本机，默认不进入 Git。

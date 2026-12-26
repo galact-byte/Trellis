@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { allowedDocPath, discoverDocs, readDocText } from "../../src/mem/docs.js";
 import { excerptAround, queryTerms } from "../../src/mem/lexical.js";
@@ -38,6 +38,18 @@ function canCreateSymlinks(): boolean {
 const itWithSymlinks = it.skipIf(!canCreateSymlinks());
 
 let root: string;
+let emptyRepo: string;
+
+beforeAll(() => {
+  emptyRepo = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-recall-seed-"));
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: emptyRepo });
+  } catch (error) {
+    fs.rmSync(emptyRepo, { recursive: true, force: true });
+    throw error;
+  }
+  return () => fs.rmSync(emptyRepo, { recursive: true, force: true });
+});
 
 function write(rel: string, body: string): void {
   const abs = path.join(root, rel);
@@ -49,7 +61,8 @@ beforeEach(() => {
   for (const adapter of Object.values(MEM_PLATFORMS))
     vi.spyOn(adapter, "list").mockReturnValue([]);
   root = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-recall-"));
-  execFileSync("git", ["init", "-q"], { cwd: root });
+  // Each recall still discovers its own worktree with its own ignore rules.
+  fs.cpSync(emptyRepo, root, { recursive: true });
 });
 
 afterEach(() => {
@@ -815,15 +828,34 @@ describe("discoverDocs", () => {
   it("keeps later notes discoverable after attachment-only directories, including beyond the depth cap", async () => {
     const attachments = path.join(root, ".trellis/research/attachments");
     fs.mkdirSync(attachments, { recursive: true });
-    // Keep the real over-limit directory without serializing thousands of Windows file creates.
+    // Discovery filters directory entries by name, not file identity. Only these
+    // immutable empty attachments can share storage; keep all 10,001 names real.
     const count = 10_001;
+    let start = 0;
+    if (process.platform === "win32") {
+      for (; start < count; start++) {
+        const file = path.join(attachments, `${start}.json`);
+        if (start % 100 === 0) {
+          fs.writeFileSync(file, "");
+          continue;
+        }
+        try {
+          fs.linkSync(path.join(attachments, `${start - start % 100}.json`), file);
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (!code || !["EPERM", "ENOTSUP", "ENOSYS", "EMLINK", "EXDEV"].includes(code)) throw error;
+          break;
+        }
+      }
+    }
     const batchSize = 32;
-    for (let start = 0; start < count; start += batchSize) {
+    for (; start < count; start += batchSize) {
       const length = Math.min(batchSize, count - start);
       await Promise.all(Array.from({ length }, (_, offset) =>
         fs.promises.writeFile(path.join(attachments, `${start + offset}.json`), ""),
       ));
     }
+    expect(fs.readdirSync(attachments)).toHaveLength(count);
     write(".trellis/workspace/dev/journal-1.md", "# Journal\nLatest decision\n");
     const check = () => {
       const found = discoverDocs(root);

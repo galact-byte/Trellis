@@ -1,0 +1,8 @@
+{
+  "version": "0.10.2",
+  "description": "修复 Pi 技能重复加载警告，减少 Windows 启动 Python 的开销。",
+  "breaking": false,
+  "recommendMigrate": false,
+  "changelog": "修复 Pi 技能重复加载警告，减少 Windows 启动 Python 的开销。",
+  "migrations": []
+}

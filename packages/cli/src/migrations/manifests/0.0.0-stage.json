@@ -1,0 +1,8 @@
+{
+  "version": "0.0.0-stage",
+  "description": "用于准备 npm 发布的临时占位包。",
+  "breaking": false,
+  "recommendMigrate": false,
+  "changelog": "用于准备 npm 发布的临时占位包。",
+  "migrations": []
+}

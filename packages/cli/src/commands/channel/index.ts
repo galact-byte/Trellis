@@ -1,6 +1,7 @@
 import chalk from "chalk";
 import { InvalidArgumentError, type Command } from "commander";
 
+import { addChannelCommand } from "../../cli/channel-command.js";
 import { isProvider, listProviders, type Provider } from "./adapters/index.js";
 import { parseCodexSandboxMode } from "./adapters/codex.js";
 import {
@@ -40,11 +41,7 @@ function parseNonNegativeInteger(value: string): number {
 }
 
 export function registerChannelCommand(program: Command): void {
-  const channel = program
-    .command("channel")
-    .description(
-      "Multi-agent collaboration runtime — spawn / coordinate / interrupt worker agents through a shared event log",
-    );
+  const channel = addChannelCommand(program);
 
   channel
     .command("create <name>")

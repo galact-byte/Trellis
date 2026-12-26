@@ -1,4 +1,5 @@
 import { execSync, spawn, spawnSync } from "node:child_process";
+import { pristineProject } from "./fixtures/pristine.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -46,16 +47,19 @@ afterEach(() => {
 // (c) the negative-rule warning + new config hint are reachable.
 // =============================================================================
 
+const prepareRepo = pristineProject((cwd) => {
+  execSync("git init -q -b main", { cwd });
+  execSync('git config user.email "test@trellis.local"', { cwd });
+  execSync('git config user.name "Trellis Test"', { cwd });
+});
+
 describe("regression: safe auto-commit when .trellis/ is gitignored (0.5.10 → 0.5.11)", () => {
   let tmpDir: string;
   const pyCmd = process.platform === "win32" ? "python" : "python3";
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-safe-commit-"));
-    execSync("git init -q -b main", { cwd: tmpDir });
-    // Configure user so git commit succeeds in CI sandboxes.
-    execSync('git config user.email "test@trellis.local"', { cwd: tmpDir });
-    execSync('git config user.name "Trellis Test"', { cwd: tmpDir });
+    return prepareRepo(tmpDir);
   });
 
   afterEach(() => {
@@ -448,9 +452,7 @@ describe("regression: bounded index.lock retry on archive auto-commit", () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-index-lock-"));
-    execSync("git init -q -b main", { cwd: tmpDir });
-    execSync('git config user.email "test@trellis.local"', { cwd: tmpDir });
-    execSync('git config user.name "Trellis Test"', { cwd: tmpDir });
+    return prepareRepo(tmpDir);
   });
 
   afterEach(() => {

@@ -51,6 +51,7 @@ vi.mock("giget", async () => {
 // === Imports ===
 
 import { init } from "../../src/commands/init.js";
+import { pristineProject } from "../fixtures/pristine.js";
 import {
   update,
   classifyMigrations,
@@ -104,24 +105,21 @@ function writeHashesV2(hashFile: string, hashes: Record<string, string>): void {
   fs.writeFileSync(hashFile, JSON.stringify({ __version: 2, hashes }, null, 2));
 }
 
-function removeSubagentsSection(content: string): string {
-  return content.replace(
-    "\n## Subagents\n\n" +
-      "- ALWAYS wait for all subagents to complete before yielding.\n" +
-      "- Spawn subagents automatically when:\n" +
-      "  - Parallelizable work (e.g., install + verify, npm test + typecheck, multiple tasks from plan)\n" +
-      "  - Long-running or blocking tasks where a worker can run independently.\n" +
-      "  - Isolation for risky changes or checks\n",
-    "",
-  );
-}
+// Keep the historically allowlisted block independent of the current template.
+const legacyAgents = fs
+  .readFileSync(
+    new URL("../fixtures/agents-0a2f7341.md.txt", import.meta.url),
+    "utf8",
+  )
+  .replace(/\r\n/g, "\n");
 
 describe("update() integration", () => {
   let tmpDir: string;
 
-  /** Initialize a fresh project in tmpDir */
-  async function setupProject(): Promise<void> {
-    await init({ yes: true, force: true });
+  // Only the default, empty-project precondition is interchangeable.
+  const prepareDefault = pristineProject(() => init({ yes: true, force: true }));
+  function setupProject(): Promise<void> {
+    return prepareDefault(tmpDir);
   }
 
   function projectFile(relativePath: string): string {
@@ -176,6 +174,8 @@ describe("update() integration", () => {
   }
 
   beforeEach(() => {
+    // restoreAllMocks restores spies, not the module mock changed by decline/choice tests.
+    vi.mocked(inquirer.prompt).mockReset().mockResolvedValue({ proceed: true });
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-update-int-"));
     vi.spyOn(process, "cwd").mockReturnValue(tmpDir);
     registryDownload.files.clear();
@@ -598,7 +598,8 @@ describe("update() integration", () => {
     const targetRelative = FILE_NAMES.AGENTS;
     const targetFull = path.join(tmpDir, targetRelative);
     const templateContent = fs.readFileSync(targetFull, "utf-8");
-    const oldContent = removeSubagentsSection(templateContent);
+    const oldContent = legacyAgents;
+    expect(oldContent).not.toBe(templateContent);
     const existingContent = `# Local instructions\n\n${oldContent}\n\n## Project Notes\n\nKeep this.`;
     const expectedContent = `# Local instructions\n\n${templateContent}\n\n## Project Notes\n\nKeep this.`;
 
@@ -628,8 +629,7 @@ describe("update() integration", () => {
 
     const targetRelative = FILE_NAMES.AGENTS;
     const targetFull = path.join(tmpDir, targetRelative);
-    const templateContent = fs.readFileSync(targetFull, "utf-8");
-    const modifiedOldContent = removeSubagentsSection(templateContent).replace(
+    const modifiedOldContent = legacyAgents.replace(
       "# Trellis Instructions",
       "# Custom Trellis Instructions",
     );
@@ -1788,7 +1788,7 @@ describe("update() integration", () => {
     }
 
     it("records a hash matching the file for every entry, right after init", async () => {
-      await setupProject();
+      await init({ yes: true, force: true });
       expect(mismatchedEntries()).toEqual([]);
     });
 
@@ -1852,26 +1852,49 @@ describe("update() integration", () => {
       expect(readProjectFile(MANAGED_FILE)).toBe(customized);
     });
 
+    it("does not recreate missing receipts from repository-owned content", async () => {
+      await init({ yes: true, force: true, copilot: true });
+      const hashes = readHashesV2(hashFilePath());
+      for (const file of MIXED_OWNERSHIP) {
+        writeProjectFile(file, `${readProjectFile(file)}\n# local note\n`);
+      }
+      writeHashesV2(
+        hashFilePath(),
+        Object.fromEntries(
+          Object.entries(hashes).filter(([file]) => !MIXED_OWNERSHIP.includes(file)),
+        ),
+      );
+      await update({ skipAll: true });
+      const after = readHashesV2(hashFilePath());
+      for (const file of MIXED_OWNERSHIP) {
+        expect(readProjectFile(file), file).toContain("# local note");
+        expect(after[file], file).toBeUndefined();
+      }
+    });
+
     it("leaves the mixed-ownership paths free to differ from their recorded hash", async () => {
-      await setupProject();
+      await init({ yes: true, force: true, copilot: true });
       const before = readHashesV2(hashFilePath());
 
       // Append repo-owned content, exactly as those files acquire it.
       for (const relativePath of MIXED_OWNERSHIP) {
-        if (!fs.existsSync(projectFile(relativePath))) continue;
         writeProjectFile(
           relativePath,
           `${readProjectFile(relativePath)}\n# repo-owned addition\n`,
         );
       }
 
-      await update({ yes: true });
+      await update({});
 
       const after = readHashesV2(hashFilePath());
       for (const relativePath of MIXED_OWNERSHIP) {
-        if (before[relativePath] === undefined) continue;
+        expect(before[relativePath], relativePath).toBeDefined();
+        expect(after[relativePath], relativePath).toBe(before[relativePath]);
         // The recorded hash must still describe the template, not the file.
-        expect(after[relativePath]).not.toBe(
+        expect(readProjectFile(relativePath), relativePath).toContain(
+          "# repo-owned addition",
+        );
+        expect(after[relativePath], relativePath).not.toBe(
           computeHash(readProjectFile(relativePath)),
         );
       }

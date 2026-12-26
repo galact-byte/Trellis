@@ -70,13 +70,21 @@
 ### 运行检查
 
 ```bash
-pnpm lint        # TypeScript ESLint 检查
-pnpm lint:py     # Python 类型检查 (basedpyright)
-pnpm lint:all    # 同时运行以上两者
-pnpm typecheck   # TypeScript 类型检查
+# 在仓库根目录运行
+pnpm lint
+pnpm --filter @galact-byte/trellis lint:py
+pnpm typecheck
+pnpm check:staged    # 检查暂存内容；CLI 的 TS 源码会自动修复格式
+pnpm check:status    # 查看提交号、阶段、耗时、心跳和日志路径
+pnpm check:full      # 后台验证当前 HEAD，不包含尚未提交的修改
+pnpm test:checks     # 验证提交钩子和发布流程
 ```
 
-> **注意：** 提交时 pre-commit hook 会自动对暂存的 `.ts` 文件运行 `eslint --fix` 和 `prettier --write`。
+只改根目录的 README、贡献指南或更新日志时，提交前检查新增空白和更新日志标题。只调整双包版本时还会校验版本号、依赖和对应的发布说明。工作流、Skill 和模板里的 Markdown 不按普通文档处理。
+
+代码提交会按路径选择语法检查和关联测试。改动风险高、关联覆盖不确定或工作树与暂存内容不一致时，提交后还会在独立副本中构建并跑完整测试。Windows 后台验证需要 `python` 和 Git Bash。`queued`、`running`、`interrupted` 都不表示通过。
+
+若离线准备失败，请根据日志检查本地 `marketplace` 是否有指定提交、pnpm 缓存是否已具备锁文件对应的依赖，补齐后运行 `pnpm check:full`。同一环境和提交树已通过时会复用结果。需要直接验证工作树时，在前台运行 `pnpm build && pnpm test`。
 
 ## 项目结构
 

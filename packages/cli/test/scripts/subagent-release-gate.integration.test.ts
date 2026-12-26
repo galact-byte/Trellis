@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { refusals, reviewRequest } from "../dispatch-cases.js";
+import { pristineProject } from "../fixtures/pristine.js";
 import os from "node:os";
 import path from "node:path";
 
@@ -127,11 +128,10 @@ describe.skipIf(!python)(
       return out?.permissionDecisionReason ?? "";
     }
 
-    beforeEach(() => {
-      repo = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-gate-"));
-      spawnSync("git", ["init", "-q", repo], { encoding: "utf-8" });
+    const prepareActiveTask = pristineProject((repo) => {
+      execFileSync("git", ["init", "-q", repo]);
       const trellis = path.join(repo, ".trellis");
-      taskDir = path.join(trellis, "tasks", TASK);
+      const taskDir = path.join(trellis, "tasks", TASK);
       fs.mkdirSync(taskDir, { recursive: true });
       fs.writeFileSync(
         path.join(taskDir, "task.json"),
@@ -152,6 +152,7 @@ describe.skipIf(!python)(
       const start = spawnSync(
         python,
         [
+          "-B", // Keep the seed free of bytecode referencing the original checkout.
           "-X",
           "utf8",
           path.join(".trellis", "scripts", "task.py"),
@@ -161,6 +162,12 @@ describe.skipIf(!python)(
         { cwd: repo, encoding: "utf-8", env: hostEnv({}) },
       );
       expect(start.status, start.stderr).toBe(0);
+    });
+
+    beforeEach(() => {
+      repo = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-gate-"));
+      taskDir = path.join(repo, ".trellis", "tasks", TASK);
+      return prepareActiveTask(repo);
     });
 
     afterEach(() => {

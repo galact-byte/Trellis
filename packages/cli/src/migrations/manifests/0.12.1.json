@@ -1,0 +1,8 @@
+{
+  "version": "0.12.1",
+  "description": "加快 CLI 启动，修复更新时把项目自有内容误记为模板的问题。",
+  "breaking": false,
+  "recommendMigrate": false,
+  "changelog": "加快 CLI 启动，修复更新时把项目自有内容误记为模板的问题。",
+  "migrations": []
+}

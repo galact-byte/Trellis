@@ -25,6 +25,7 @@ vi.mock("inquirer", () => ({
 }));
 
 import { init } from "../../src/commands/init.js";
+import { pristineProject } from "../fixtures/pristine.js";
 import {
   uninstall,
   collectUncommittedTrellisData,
@@ -50,13 +51,17 @@ function git(cwd: string, ...args: string[]): void {
 describe.skipIf(!canRun)("uninstall uncommitted-data guard", () => {
   let tmpDir: string;
 
+  const prepareUncommitted = pristineProject(async (cwd) => {
+    git(cwd, "init", "-q", "-b", "main");
+    git(cwd, "config", "user.email", "t@example.com");
+    git(cwd, "config", "user.name", "Test");
+    await init({ yes: true, claude: true, force: true });
+  });
+
   beforeEach(async () => {
     tmpDir = fs.realpathSync(
       fs.mkdtempSync(path.join(os.tmpdir(), "trellis-dirty-")),
     );
-    git(tmpDir, "init", "-q", "-b", "main");
-    git(tmpDir, "config", "user.email", "t@example.com");
-    git(tmpDir, "config", "user.name", "Test");
     vi.spyOn(process, "cwd").mockReturnValue(tmpDir);
     vi.spyOn(console, "log").mockImplementation(noop);
     vi.spyOn(console, "warn").mockImplementation(noop);
@@ -67,7 +72,7 @@ describe.skipIf(!canRun)("uninstall uncommitted-data guard", () => {
       value: true,
     });
     delete process.env.TRELLIS_ALLOW_DIRTY_UNINSTALL;
-    await init({ yes: true, claude: true, force: true });
+    await prepareUncommitted(tmpDir);
   });
 
   afterEach(() => {

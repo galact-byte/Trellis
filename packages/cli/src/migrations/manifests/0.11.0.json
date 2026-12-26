@@ -1,0 +1,8 @@
+{
+  "version": "0.11.0",
+  "description": "Pi 支持后台子代理，可用 TRELLIS_HOME 指定全局数据目录。",
+  "breaking": false,
+  "recommendMigrate": false,
+  "changelog": "Pi 支持后台子代理，可用 TRELLIS_HOME 指定全局数据目录。",
+  "migrations": []
+}

@@ -9,6 +9,8 @@ import { DIR_NAMES, FILE_NAMES } from "../constants/paths.js";
 import type { TemplateHashes } from "../types/migration.js";
 import { computeHash, shouldExcludeFromHash } from "../utils/template-hash.js";
 import { toPosix } from "../utils/posix.js";
+import { agentsMdContent } from "../templates/markdown/index.js";
+import { configYamlTemplate } from "../templates/trellis/index.js";
 import {
   COPILOT_INSTRUCTIONS_BLOCK_END,
   COPILOT_INSTRUCTIONS_BLOCK_START,
@@ -198,16 +200,9 @@ export function analyzeChanges(
  * not what saves such an entry from going stale; it is precisely what freezes
  * it, because the file never leaves the `unchanged` bucket.
  *
- * Recording the template's hash here cannot bless a local edit. Membership in
- * `unchangedFiles` means the file on disk already *is* the template, byte for
- * byte, so the value written is the one a correct receipt would already hold.
- * A genuinely customized file differs from its template, lands in
- * `changedFiles`, and is never seen by this function.
- *
- * That also leaves the mixed-ownership paths — `AGENTS.md`,
- * `.github/copilot-instructions.md`, `.trellis/config.yaml` — free to differ
- * from their recorded hash, which for them is the correct state: once the
- * repository has appended its own content they are no longer `unchanged`.
+ * For mixed-ownership paths the update target can already include repository
+ * content. Equality with that merged target does not prove a pristine file.
+ * Only repair these entries when the bundled template itself matches.
  */
 export function collectUnchangedFileHashRepairs(
   changes: ChangeAnalysis,
@@ -217,6 +212,15 @@ export function collectUnchangedFileHashRepairs(
 
   for (const file of changes.unchangedFiles) {
     const key = toPosix(file.relativePath);
+    if (
+      (key === FILE_NAMES.AGENTS && file.newContent !== agentsMdContent) ||
+      (key === COPILOT_INSTRUCTIONS_PATH &&
+        file.newContent !== getCopilotInstructions()) ||
+      (key === `${DIR_NAMES.WORKFLOW}/config.yaml` &&
+        file.newContent !== configYamlTemplate)
+    ) {
+      continue;
+    }
     const recorded = hashes[key];
 
     if (recorded === undefined) {

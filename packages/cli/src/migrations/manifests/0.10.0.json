@@ -1,0 +1,8 @@
+{
+  "version": "0.10.0",
+  "description": "支持将任务、规范与开发日志同步到独立目录。",
+  "breaking": false,
+  "recommendMigrate": false,
+  "changelog": "支持将任务、规范与开发日志同步到独立目录。",
+  "migrations": []
+}

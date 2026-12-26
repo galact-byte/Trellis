@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -474,6 +474,31 @@ describe("rendered task triage", () => {
 
 describe("configurePlatform", () => {
   let tmpDir: string;
+  type Platform = (typeof PLATFORM_IDS)[number];
+  const outputs = new Map<Platform, string>();
+
+  // Only default, read-only assertions share output. Mutating and option-specific
+  // checks continue to configure their own fresh directory.
+  async function defaultOutput(id: Platform): Promise<string> {
+    const existing = outputs.get(id);
+    if (existing) return existing;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-default-"));
+    try {
+      await configurePlatform(id, dir);
+      outputs.set(id, dir);
+      return dir;
+    } catch (error) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  afterAll(() => {
+    for (const dir of outputs.values()) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    outputs.clear();
+  });
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-configure-"));
@@ -486,23 +511,30 @@ describe("configurePlatform", () => {
     setWriteMode("ask");
   });
 
+  it("reuses only matching default platform output for read-only checks", async () => {
+    const first = await defaultOutput("claude-code");
+    expect(await defaultOutput("claude-code")).toBe(first);
+    expect(await defaultOutput("cursor")).not.toBe(first);
+    expect(first).not.toBe(tmpDir);
+  });
+
   it("configurePlatform('claude-code') creates .claude directory", async () => {
-    await configurePlatform("claude-code", tmpDir);
+    const tmpDir = await defaultOutput("claude-code");
     expect(fs.existsSync(path.join(tmpDir, ".claude"))).toBe(true);
   });
 
   it("configurePlatform('cursor') creates .cursor directory", async () => {
-    await configurePlatform("cursor", tmpDir);
+    const tmpDir = await defaultOutput("cursor");
     expect(fs.existsSync(path.join(tmpDir, ".cursor"))).toBe(true);
   });
 
   it("configurePlatform('opencode') creates .opencode directory", async () => {
-    await configurePlatform("opencode", tmpDir);
+    const tmpDir = await defaultOutput("opencode");
     expect(fs.existsSync(path.join(tmpDir, ".opencode"))).toBe(true);
   });
 
   it("configurePlatform('codex') creates .agents/skills directory", async () => {
-    await configurePlatform("codex", tmpDir);
+    const tmpDir = await defaultOutput("codex");
     expect(fs.existsSync(path.join(tmpDir, ".agents", "skills"))).toBe(true);
     expect(fs.existsSync(path.join(tmpDir, ".codex"))).toBe(true);
   });
@@ -510,7 +542,7 @@ describe("configurePlatform", () => {
   it.each(PLATFORM_IDS)(
     "configurePlatform writes collected templates byte-for-byte: %s",
     async (id) => {
-      await configurePlatform(id, tmpDir);
+      const tmpDir = await defaultOutput(id);
       const templates = collectPlatformTemplates(id);
       expect(templates, `${id} should expose template tracking`).toBeInstanceOf(
         Map,
@@ -601,7 +633,7 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('codex') writes shared skill templates from common source", async () => {
-    await configurePlatform("codex", tmpDir);
+    const tmpDir = await defaultOutput("codex");
 
     // Codex writes shared skills under `.agents/skills/` using the neutral
     // placeholder resolver so the rendered files are byte-identical to
@@ -634,7 +666,7 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('codex') writes custom agents and config", async () => {
-    await configurePlatform("codex", tmpDir);
+    const tmpDir = await defaultOutput("codex");
 
     const expectedAgents = getAllCodexAgents();
     const codexAgentsRoot = path.join(tmpDir, ".codex", "agents");
@@ -668,7 +700,7 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('codex') resolves PYTHON_CMD in hooks.json", async () => {
-    await configurePlatform("codex", tmpDir);
+    const tmpDir = await defaultOutput("codex");
 
     const hooksPath = path.join(tmpDir, ".codex", "hooks.json");
     expect(fs.existsSync(hooksPath)).toBe(true);
@@ -684,12 +716,12 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('kiro') creates .kiro/skills directory", async () => {
-    await configurePlatform("kiro", tmpDir);
+    const tmpDir = await defaultOutput("kiro");
     expect(fs.existsSync(path.join(tmpDir, ".kiro", "skills"))).toBe(true);
   });
 
   it("configurePlatform('kiro') writes all skill templates from common source", async () => {
-    await configurePlatform("kiro", tmpDir);
+    const tmpDir = await defaultOutput("kiro");
 
     const expected = resolveAllAsSkills(AI_TOOLS.kiro.templateContext);
     const skillsRoot = path.join(tmpDir, ".kiro", "skills");
@@ -712,7 +744,7 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('kiro') writes main agent, IDE hook, and shared hooks", async () => {
-    await configurePlatform("kiro", tmpDir);
+    const tmpDir = await defaultOutput("kiro");
 
     const expectedPythonCmd = "node .trellis/scripts/python.cjs";
     const agentHook = (script: string) =>
@@ -791,12 +823,12 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('gemini') creates .gemini directory", async () => {
-    await configurePlatform("gemini", tmpDir);
+    const tmpDir = await defaultOutput("gemini");
     expect(fs.existsSync(path.join(tmpDir, ".gemini"))).toBe(true);
   });
 
   it("configurePlatform('gemini') writes TOML commands + SKILL.md skills", async () => {
-    await configurePlatform("gemini", tmpDir);
+    const tmpDir = await defaultOutput("gemini");
 
     // Commands as TOML
     const commandsDir = path.join(tmpDir, ".gemini", "commands", "trellis");
@@ -833,7 +865,7 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('gemini') does not include compiled artifacts", async () => {
-    await configurePlatform("gemini", tmpDir);
+    const tmpDir = await defaultOutput("gemini");
 
     const walk = (dir: string): string[] => {
       const files: string[] = [];
@@ -855,12 +887,12 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('antigravity') creates .agent/workflows directory", async () => {
-    await configurePlatform("antigravity", tmpDir);
+    const tmpDir = await defaultOutput("antigravity");
     expect(fs.existsSync(path.join(tmpDir, ".agent", "workflows"))).toBe(true);
   });
 
   it("configurePlatform('antigravity') writes all workflow templates from common source", async () => {
-    await configurePlatform("antigravity", tmpDir);
+    const tmpDir = await defaultOutput("antigravity");
 
     const expected = resolveCommands(AI_TOOLS.antigravity.templateContext);
     const workflowsRoot = path.join(tmpDir, ".agent", "workflows");
@@ -880,12 +912,12 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('devin') creates .devin/workflows directory", async () => {
-    await configurePlatform("devin", tmpDir);
+    const tmpDir = await defaultOutput("devin");
     expect(fs.existsSync(path.join(tmpDir, ".devin", "workflows"))).toBe(true);
   });
 
   it("configurePlatform('devin') writes workflows + skills", async () => {
-    await configurePlatform("devin", tmpDir);
+    const tmpDir = await defaultOutput("devin");
 
     // Commands as workflows
     const workflowsRoot = path.join(tmpDir, ".devin", "workflows");
@@ -912,12 +944,12 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('qoder') creates .qoder directory", async () => {
-    await configurePlatform("qoder", tmpDir);
+    const tmpDir = await defaultOutput("qoder");
     expect(fs.existsSync(path.join(tmpDir, ".qoder"))).toBe(true);
   });
 
   it("configurePlatform('qoder') writes commands + skills with the correct split", async () => {
-    await configurePlatform("qoder", tmpDir);
+    const tmpDir = await defaultOutput("qoder");
 
     const ctx = AI_TOOLS.qoder.templateContext;
     const expectedCommands = resolveCommands(ctx);
@@ -960,7 +992,7 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('qoder') does not include compiled artifacts", async () => {
-    await configurePlatform("qoder", tmpDir);
+    const tmpDir = await defaultOutput("qoder");
 
     const walk = (dir: string): string[] => {
       const files: string[] = [];
@@ -982,7 +1014,7 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('grok') writes flat commands and .grok agents", async () => {
-    await configurePlatform("grok", tmpDir);
+    const tmpDir = await defaultOutput("grok");
 
     expect(
       fs.existsSync(path.join(tmpDir, ".grok", "commands", "trellis-start.md")),
@@ -1042,7 +1074,7 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('snow') writes class-1 inject hooks, skills, commands, and agents", async () => {
-    await configurePlatform("snow", tmpDir);
+    const tmpDir = await defaultOutput("snow");
 
     expect(
       fs.existsSync(
@@ -1245,7 +1277,7 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('dsh') writes shared + dsh-private skills and the operator guide", async () => {
-    await configurePlatform("dsh", tmpDir);
+    const tmpDir = await defaultOutput("dsh");
 
     for (const name of [
       "trellis-start",
@@ -1300,7 +1332,7 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('zcode') writes only .zcode-owned skills", async () => {
-    await configurePlatform("zcode", tmpDir);
+    const tmpDir = await defaultOutput("zcode");
 
     const expectedPrivateSkills = resolveSkills(AI_TOOLS.zcode.templateContext);
     const expectedCheck = expectedPrivateSkills.find(
@@ -1433,12 +1465,12 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('codebuddy') creates .codebuddy directory", async () => {
-    await configurePlatform("codebuddy", tmpDir);
+    const tmpDir = await defaultOutput("codebuddy");
     expect(fs.existsSync(path.join(tmpDir, ".codebuddy"))).toBe(true);
   });
 
   it("configurePlatform('codebuddy') writes all command templates from common source", async () => {
-    await configurePlatform("codebuddy", tmpDir);
+    const tmpDir = await defaultOutput("codebuddy");
 
     const expected = resolveCommands(AI_TOOLS.codebuddy.templateContext);
     const commandsDir = path.join(tmpDir, ".codebuddy", "commands", "trellis");
@@ -1462,7 +1494,7 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('codebuddy') does not include compiled artifacts", async () => {
-    await configurePlatform("codebuddy", tmpDir);
+    const tmpDir = await defaultOutput("codebuddy");
 
     const walk = (dir: string): string[] => {
       const files: string[] = [];
@@ -1484,7 +1516,7 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('copilot') creates .github/copilot hooks", async () => {
-    await configurePlatform("copilot", tmpDir);
+    const tmpDir = await defaultOutput("copilot");
 
     expect(fs.existsSync(path.join(tmpDir, ".github", "copilot"))).toBe(true);
     expect(
@@ -1508,7 +1540,7 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('copilot') writes prompts + skills", async () => {
-    await configurePlatform("copilot", tmpDir);
+    const tmpDir = await defaultOutput("copilot");
 
     // Prompts (commands)
     const promptsDir = path.join(tmpDir, ".github", "prompts");
@@ -1535,7 +1567,7 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('copilot') writes both tracked and discovery hooks config", async () => {
-    await configurePlatform("copilot", tmpDir);
+    const tmpDir = await defaultOutput("copilot");
 
     const expected = resolvePlaceholders(getCopilotHooksConfig());
     const tracked = path.join(tmpDir, ".github", "copilot", "hooks.json");
@@ -1548,12 +1580,12 @@ describe("configurePlatform", () => {
   });
 
   it("claude-code configuration includes commands directory", async () => {
-    await configurePlatform("claude-code", tmpDir);
+    const tmpDir = await defaultOutput("claude-code");
     expect(fs.existsSync(path.join(tmpDir, ".claude", "commands"))).toBe(true);
   });
 
   it("claude-code configuration includes settings.json", async () => {
-    await configurePlatform("claude-code", tmpDir);
+    const tmpDir = await defaultOutput("claude-code");
     const settingsPath = path.join(tmpDir, ".claude", "settings.json");
     expect(fs.existsSync(settingsPath)).toBe(true);
     // Should be valid JSON
@@ -1644,19 +1676,19 @@ describe("configurePlatform", () => {
   });
 
   it("cursor configuration includes commands directory", async () => {
-    await configurePlatform("cursor", tmpDir);
+    const tmpDir = await defaultOutput("cursor");
     expect(fs.existsSync(path.join(tmpDir, ".cursor", "commands"))).toBe(true);
   });
 
   it("configurePlatform('droid') creates .factory/commands/trellis directory", async () => {
-    await configurePlatform("droid", tmpDir);
+    const tmpDir = await defaultOutput("droid");
     expect(
       fs.existsSync(path.join(tmpDir, ".factory", "commands", "trellis")),
     ).toBe(true);
   });
 
   it("droid configuration writes commands + skills", async () => {
-    await configurePlatform("droid", tmpDir);
+    const tmpDir = await defaultOutput("droid");
     // Commands (plain md, no frontmatter). Droid is agent-capable → no start.md.
     const startPath = path.join(
       tmpDir,
@@ -1697,7 +1729,7 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('pi') creates extension-backed Pi assets", async () => {
-    await configurePlatform("pi", tmpDir);
+    const tmpDir = await defaultOutput("pi");
 
     expect(fs.existsSync(path.join(tmpDir, ".pi", "settings.json"))).toBe(true);
     expect(
@@ -1792,7 +1824,7 @@ describe("configurePlatform", () => {
   });
 
   it("configurePlatform('pi') writes tracked templates exactly", async () => {
-    await configurePlatform("pi", tmpDir);
+    const tmpDir = await defaultOutput("pi");
 
     const settings = getPiSettings();
     expect(
