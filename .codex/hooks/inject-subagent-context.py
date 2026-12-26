@@ -1231,7 +1231,9 @@ def _claim_design_check(repo_root: str, task_dir: str) -> bool:
         if not (directory / "design.md").is_file():
             return False
         key = hashlib.sha256(relative.encode("utf-8")).hexdigest()[:24]
-        (root / DIR_WORKFLOW / ".runtime" / f"design-check-{key}").mkdir()
+        runtime_dir = root / DIR_WORKFLOW / ".runtime"
+        runtime_dir.mkdir(parents=True, exist_ok=True)
+        (runtime_dir / f"design-check-{key}").mkdir()
         return True
     except (OSError, ValueError, RuntimeError):
         return False
@@ -1342,18 +1344,26 @@ def _read_input() -> dict:
     import threading
     result = queue.Queue(maxsize=1)
 
+    def _parse(buf: bytearray) -> dict | None:
+        if not buf:
+            return None
+        try:
+            parsed = json.loads(buf.decode("utf-8-sig", errors="replace"))
+        except json.JSONDecodeError:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
     def read() -> None:
         try:
             data = bytearray()
             while chunk := os.read(sys.stdin.fileno(), 65536):
                 data.extend(chunk)
                 if chunk.rstrip().endswith(b'}'):
-                    try:
-                        result.put(json.loads(data))
+                    parsed = _parse(data)
+                    if parsed is not None:
+                        result.put(parsed)
                         return
-                    except json.JSONDecodeError:
-                        continue
-            result.put({})
+            result.put(_parse(data) or {})
         except (OSError, ValueError):
             result.put({})
 
@@ -1362,6 +1372,25 @@ def _read_input() -> dict:
         return result.get(timeout=0.5)
     except queue.Empty:
         return {}
+
+
+def _normalize_windows_shell_path(raw: str) -> str:
+    if os.name == "nt" and len(raw) >= 3 and raw[0] == "/" and raw[1].isalpha() and raw[2] == "/":
+        return f"{raw[1].upper()}:{raw[2:]}"
+    return raw
+
+
+def _resolve_hook_repo_root(input_data: dict) -> str | None:
+    candidates: list[str] = []
+    raw_cwd = _string_value(input_data.get("cwd"))
+    if raw_cwd:
+        candidates.append(_normalize_windows_shell_path(raw_cwd))
+    candidates.append(os.getcwd())
+    for candidate in candidates:
+        root = find_repo_root(candidate)
+        if root:
+            return root
+    return None
 
 
 def _cursor_dispatch(data: dict, submitting: bool) -> bool:
@@ -1382,12 +1411,17 @@ def _cursor_dispatch(data: dict, submitting: bool) -> bool:
         prompt = _string_value(data.get("prompt"))
         decision = "deny"
         if prompt and not SUBAGENT_REFUSAL_RE.search(prompt):
-            decision = "allow" if user_requests_subagent(prompt) else "check"
+            if user_requests_subagent(prompt):
+                decision = "allow"
+            elif REVIEW_REQUEST_RE.search(prompt):
+                decision = "review"
+            else:
+                decision = "check"
         state.parent.mkdir(parents=True, exist_ok=True)
         return write_text_atomic(state, json.dumps([generation, decision]))
 
     turn, decision = json.loads(state.read_text(encoding="utf-8"))
-    if turn != generation or decision not in ("allow", "check"):
+    if turn != generation or decision not in ("allow", "review", "check"):
         return False
     if get_dispatch_mode(root) == "inline":
         return False
@@ -1396,6 +1430,8 @@ def _cursor_dispatch(data: dict, submitting: bool) -> bool:
     # A single is_parallel_worker flag proves neither batch size nor independence.
     if data.get("subagent_type") != AGENT_CHECK:
         return False
+    if decision == "review":
+        return True
     task = get_current_task(
         str(root), {"conversation_id": conversation}, platform="cursor",
         allow_single_session_fallback=False, allow_environment_context=False,
@@ -1530,7 +1566,7 @@ def main():
     if event == "UserPromptSubmit":
         platform = _detect_platform(input_data)
         if platform in ("codebuddy", "droid", "zcode"):
-            root = find_repo_root(input_data.get("cwd", os.getcwd()))
+            root = _resolve_hook_repo_root(input_data)
             if root:
                 _submitted_intent(root, platform, input_data, submit=True)
         return
@@ -1558,15 +1594,14 @@ def main():
         sys.exit(0)
 
     subagent_type, original_prompt, tool_input = _parse_hook_input(input_data)
-    cwd = input_data.get("cwd", os.getcwd())
 
     # Native and custom agents need a release decision, not Trellis context.
     dispatch = _string_value(input_data.get("tool_name") or input_data.get("toolName")).lower() in ("task", "agent", "subagent")
     if not dispatch and subagent_type not in AGENTS_ALL:
         sys.exit(0)
 
-    # Find repo root
-    repo_root = find_repo_root(cwd)
+    # Find repo root (fall back to process cwd when host reports "/", "" or null)
+    repo_root = _resolve_hook_repo_root(input_data)
     if not repo_root:
         sys.exit(0)
 
@@ -1649,6 +1684,10 @@ def main():
     # Return updated input. Most platforms ignore unrecognized fields, so we
     # include multiple formats. ZCode is stricter; live probing confirmed the
     # nested Claude-compatible shape below reaches the sub-agent prompt.
+    if _detect_platform(input_data) == "kiro":
+        print(new_prompt)
+        return
+
     updated = {**tool_input, "prompt": new_prompt}
     if _detect_platform(input_data) == "zcode":
         output = {

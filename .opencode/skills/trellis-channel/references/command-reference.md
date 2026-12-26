@@ -163,8 +163,7 @@ Concrete model in the current source:
   value). `send` and `run` cannot emit a custom kind — every `send` writes
   a `message` event.
 - Mid-turn worker abort is **not** a tag. It is the dedicated
-  `channel interrupt` command, which appends an `interrupt_requested` /
-  `interrupted` pair and provider-level interrupts the worker.
+  `channel interrupt` command, which records `interrupt_requested` and, if the runtime attempts the interrupt, an `interrupted` outcome.
 
 Practical rule for dispatchers waiting on workers:
 
@@ -199,9 +198,7 @@ trellis channel interrupt <name> [text]
 ```
 
 Behavior:
-- Appends an `interrupt` event with `reason: "user"` and a replacement
-  instruction body; supervisor performs provider-level interrupt where
-  supported (Claude `/interrupt`, Codex turn cancel).
+- Records `interrupt_requested` with the replacement instruction. If the runtime attempts a provider interrupt, inspect the `interrupted` event's outcome; a request alone does not confirm success.
 - Prints the appended event JSON on stdout.
 
 ---

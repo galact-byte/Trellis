@@ -128,8 +128,8 @@ matching event; timeout exits with code **124** and prints
 
 ## Soft Interrupt — `interrupt`
 
-`channel interrupt` is the cooperative redirect: it appends an `interrupt`
-event (reason `"user"`) and, where the adapter supports it, issues a
+`channel interrupt` is the cooperative redirect: it records an `interrupt_requested`
+event and, where the adapter supports it, issues a
 provider-level turn interrupt with a replacement instruction. Use it when the
 worker should drop its current turn and act on new input immediately, without
 losing its session.
@@ -146,18 +146,15 @@ Flags:
 - `--scope <project|global>` — channel scope.
 - `--stdin` / `--text-file <path>` / `[text]` — replacement instruction body.
 
-The appended event has `kind: "interrupt"` — downstream `wait` / `messages`
-filters can subscribe with `--kind interrupt` to react to redirections (e.g.
-to log the rerouting, or to gate other workers behind a coordinator's
-correction).
+Use `--kind interrupt_requested` to observe requests. When the runtime attempts the interrupt, check the `interrupted` event's outcome before assuming the worker changed course.
 
 For low-priority hints that should wait for the worker's next turn, send a
-plain tagged message instead:
+plain message instead:
 
 ```bash
 echo "Check this when you reach the next turn." \
   | trellis channel send impl-task --as dispatcher --to codex-impl \
-      --stdin --tag question
+      --stdin
 ```
 
 ## Hard Interrupt — `kill` + `--resume`
@@ -169,9 +166,11 @@ writes a `killed` event when SIGKILL is needed so the event log stays
 truthful.
 
 ```bash
-trellis channel kill impl-task --as codex-impl
-trellis channel spawn impl-task --as codex-impl --provider codex \
-  --resume "$(cat ~/.trellis/channels/<bucket>/impl-task/worker.session-id)"
+# Set CHANNEL_DIR to the existing impl-task channel directory.
+CODEX_THREAD_ID=$(cat "${CHANNEL_DIR:?Set CHANNEL_DIR}/codex-impl.thread-id") &&
+  test -n "$CODEX_THREAD_ID" &&
+  trellis channel kill impl-task --as codex-impl &&
+  trellis channel spawn impl-task --as codex-impl --provider codex --resume "$CODEX_THREAD_ID"
 
 echo "STOP — new instructions: ..." \
   | trellis channel send impl-task --as dispatcher --to codex-impl --stdin
@@ -186,8 +185,7 @@ echo "STOP — new instructions: ..." \
 Side effects: cleans `pid`, `worker-pid`, `config`, `spawnlock` sidecar
 files; keeps `log`, `session-id`, `thread-id` for forensics and resume.
 
-When `interrupt` will not converge, kill + `--resume` is the guaranteed
-redirection path.
+Before stopping the worker, verify that its provider supports resume and save its thread or session ID.
 
 ## Worker OOM Guard
 
@@ -245,7 +243,7 @@ Inbox-relevant subcommands:
 - `wait <channel>` — block until matching events arrive.
   - `--as <agent>` **(required)** — `self` for filter context.
   - `--from <agents>` — CSV authors.
-  - `--kind <kind[,kind...]>` — CSV (OR semantics); supports `interrupt`,
+  - `--kind <kind[,kind...]>` — CSV (OR semantics); supports `interrupt_requested`, `interrupted`,
     `done`, `progress`, etc.
   - `--to <target>` — defaults to own agent (broadcast + explicit-to-me).
   - `--include-progress` — also wake on progress events.

@@ -432,8 +432,8 @@ def _get_task_status(trellis_dir: Path, input_data: dict) -> str:
         return (
             "Status: NO ACTIVE TASK\n"
             "Next-Action: Classify the current turn. "
-            "Small task (conversation, single-file or local change): do it directly without a Trellis task. "
-            "Larger task: create a Trellis task without asking and plan; get a plan review before task.py start."
+            "Small task: handle questions and local changes (including tests/docs) directly. Use trellis-before-dev before edits, even without a task. "
+            "Larger task: check task.py list; reuse a matching open task, otherwise create one without asking. Get new plans reviewed before task.py start."
         )
 
     task_ref = active.task_path
@@ -849,18 +849,26 @@ def _read_input() -> dict:
     import threading
     result = queue.Queue(maxsize=1)
 
+    def _parse(buf: bytearray) -> dict | None:
+        if not buf:
+            return None
+        try:
+            parsed = json.loads(buf.decode("utf-8-sig", errors="replace"))
+        except json.JSONDecodeError:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
     def read() -> None:
         try:
             data = bytearray()
             while chunk := os.read(sys.stdin.fileno(), 65536):
                 data.extend(chunk)
                 if chunk.rstrip().endswith(b'}'):
-                    try:
-                        result.put(json.loads(data))
+                    parsed = _parse(data)
+                    if parsed is not None:
+                        result.put(parsed)
                         return
-                    except json.JSONDecodeError:
-                        continue
-            result.put({})
+            result.put(_parse(data) or {})
         except (OSError, ValueError):
             result.put({})
 

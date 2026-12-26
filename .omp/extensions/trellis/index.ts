@@ -851,7 +851,8 @@ class TurnContextCache {
       let workflowBody = "";
       if (workflowMd) {
          const blocks = parseWorkflowStateBlocks(workflowMd);
-         const activeBlock = blocks.find((b) => b.status === status);
+         const inline = isInlineDispatch(projectRoot) && blocks.find((b) => b.status === `${status}-inline`);
+         const activeBlock = inline || blocks.find((b) => b.status === status);
          if (activeBlock) {
             workflowBody = `[workflow-state:${activeBlock.status}]\n${activeBlock.content}\n[/workflow-state:${activeBlock.status}]`;
          }

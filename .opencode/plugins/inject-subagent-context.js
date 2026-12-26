@@ -431,7 +431,7 @@ async function canDispatch(ctx, client, input, args) {
   try {
     const config = ctx.readFile(join(ctx.directory, '.trellis', 'config.yaml')) || ''
     const modes = config.split(/\r?\n/).filter(line => /^dispatch_mode\s*:/.test(line))
-    if (modes.some(line => !/^dispatch_mode:\s*['"]?auto['"]?\s*(?:#.*)?$/.test(line))) return false
+    if (modes.some(line => !/^dispatch_mode:\s*['"]?(?:auto|sub-agent)['"]?\s*(?:#.*)?$/.test(line))) return false
     const path = { id }
     const session = (await client.session.get({ path })).data
     if (session?.id !== id || session.parentID) return false
@@ -472,7 +472,9 @@ async function canDispatch(ctx, client, input, args) {
     const dir = ctx.resolveTaskDir(ref)
     if (!dir || JSON.parse(ctx.readFile(join(dir, 'task.json'))).status !== 'in_progress' || !statSync(join(dir, 'design.md')).isFile()) return false
     const key = createHash('sha256').update(ref).digest('hex').slice(0, 24)
-    mkdirSync(join(ctx.directory, '.trellis', '.runtime', `design-check-${key}`))
+    const runtimeDir = join(ctx.directory, '.trellis', '.runtime')
+    mkdirSync(runtimeDir, { recursive: true })
+    mkdirSync(join(runtimeDir, `design-check-${key}`))
     return true
   } catch {
     return false

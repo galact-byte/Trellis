@@ -1,11 +1,8 @@
 /* global process */
 import { existsSync, readFileSync, readdirSync, statSync } from "fs"
-import { join } from "path"
+import { join, relative } from "path"
 import { execFileSync } from "child_process"
-import { platform } from "os"
-import { debugLog } from "./trellis-context.js"
-
-const PYTHON_CMD = platform() === "win32" ? "python" : "python3"
+import { debugLog, pythonCommand, resolveWorkflowMd } from "./trellis-context.js"
 
 const FIRST_REPLY_NOTICE = `<first-reply-notice>
 On the first visible assistant reply in this session, briefly acknowledge that Trellis SessionStart context loaded.
@@ -46,8 +43,8 @@ function getTaskStatus(ctx, platformInput = null) {
     return (
       "Status: NO ACTIVE TASK\n" +
       "Next-Action: Classify the current turn. " +
-      "Small task (conversation, single-file or local change): do it directly without a Trellis task. " +
-      "Larger task: create a Trellis task without asking and plan; get a plan review before task.py start."
+      "Small task: handle questions and local changes (including tests/docs) directly. Use trellis-before-dev before edits, even without a task. " +
+      "Larger task: check task.py list; reuse a matching open task, otherwise create one without asking. Get new plans reviewed before task.py start."
     )
   }
 
@@ -123,7 +120,7 @@ function loadTrellisConfig(directory, contextKey = null) {
     return { isMonorepo: false, packages: {}, specScope: null, activeTaskPackage: null, defaultPackage: null }
   }
   try {
-    const output = execFileSync(PYTHON_CMD, [scriptPath, "--mode", "packages", "--json"], {
+    const output = execFileSync(...pythonCommand(directory, [scriptPath, "--mode", "packages", "--json"]), {
       cwd: directory,
       timeout: 5000,
       encoding: "utf-8",
@@ -397,12 +394,13 @@ Trellis compact SessionStart context. Use it to orient the session; load details
   parts.push(buildCompactCurrentState(ctx, platformInput, paths))
   parts.push("</current-state>")
 
-  const workflowContent = ctx.readProjectFile(".trellis/workflow.md")
+  const workflowFile = relative(directory, resolveWorkflowMd(ctx, directory, platformInput)).replace(/\\/g, "/")
+  const workflowContent = ctx.readProjectFile(workflowFile)
   if (workflowContent) {
     const allLines = workflowContent.split("\n")
     const overviewLines = [
       "# Development Workflow - Session Summary",
-      "Full guide: .trellis/workflow.md. Step detail: `node .trellis/scripts/python.cjs ./.trellis/scripts/get_context.py --mode phase --step <X.Y>`.",
+      "Full guide: " + workflowFile + ". Step detail: `node .trellis/scripts/python.cjs ./.trellis/scripts/get_context.py --mode phase --step <X.Y>`.",
       "",
     ]
 
