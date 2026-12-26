@@ -849,18 +849,26 @@ def _read_input() -> dict:
     import threading
     result = queue.Queue(maxsize=1)
 
+    def _parse(buf: bytearray) -> dict | None:
+        if not buf:
+            return None
+        try:
+            parsed = json.loads(buf.decode("utf-8-sig", errors="replace"))
+        except json.JSONDecodeError:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
     def read() -> None:
         try:
             data = bytearray()
             while chunk := os.read(sys.stdin.fileno(), 65536):
                 data.extend(chunk)
                 if chunk.rstrip().endswith(b'}'):
-                    try:
-                        result.put(json.loads(data))
+                    parsed = _parse(data)
+                    if parsed is not None:
+                        result.put(parsed)
                         return
-                    except json.JSONDecodeError:
-                        continue
-            result.put({})
+            result.put(_parse(data) or {})
         except (OSError, ValueError):
             result.put({})
 

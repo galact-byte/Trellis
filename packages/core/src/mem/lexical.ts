@@ -72,7 +72,13 @@ export function analyzeQuery(query: string): {
   for (const token of tokens) {
     terms.add(token);
     if (!CJK.test(token)) {
-      keywords.add(token);
+      const stripped = token.replace(/^[^\p{L}\p{N}_]+|[^\p{L}\p{N}_]+$/gu, "");
+      if (stripped.length >= 2 && stripped !== token) {
+        terms.add(stripped);
+        keywords.add(stripped);
+      } else {
+        keywords.add(token);
+      }
       continue;
     }
     const words: string[] = [];

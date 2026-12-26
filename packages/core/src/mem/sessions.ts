@@ -374,10 +374,14 @@ export function extractMemDialogue(
   if (!s) throw new MemSessionNotFoundError(options.sessionId, warnings);
 
   const slice = sliceMemPhase(s, phase, warnings);
-  const grepLc =
-    typeof options.grep === "string" ? options.grep.toLowerCase() : undefined;
+  const terms = options.grep?.toLowerCase().match(/\S+/g);
   const filterTurns = (turns: DialogueTurn[]): DialogueTurn[] =>
-    grepLc ? turns.filter((t) => t.text.toLowerCase().includes(grepLc)) : turns;
+    terms
+      ? turns.filter((t) => {
+          const text = t.text.toLowerCase();
+          return terms.every((term) => text.includes(term));
+        })
+      : turns;
 
   const groups = slice.groups.map((g) => ({
     label: g.label,

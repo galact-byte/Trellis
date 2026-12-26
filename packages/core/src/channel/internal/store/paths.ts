@@ -67,6 +67,7 @@ export function currentProjectKey(): string {
 }
 
 export function projectDir(project: string = currentProjectKey()): string {
+  assertSafeName(project, "project");
   return path.join(channelRoot(), project);
 }
 

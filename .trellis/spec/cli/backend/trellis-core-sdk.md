@@ -165,8 +165,8 @@ Fresh checkouts do not have `packages/core/dist`. The root `typecheck` script mu
 Required order:
 
 ```bash
-pnpm --filter @mindfoldhq/trellis-core build
-pnpm --filter @mindfoldhq/trellis typecheck
+pnpm --filter @galact-byte/trellis-core build
+pnpm --filter @galact-byte/trellis typecheck
 ```
 
 The release and CI flows must keep this order. A CLI typecheck that only works after a developer has previously built core locally is invalid.

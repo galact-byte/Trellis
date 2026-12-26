@@ -104,11 +104,45 @@ export function npmVersionExists(pkgName, version) {
   }
 }
 
+const SAFE_NPM_SPEC_RE = /^[@0-9A-Za-z._/+-]+$/;
+
+function runNpmView(args) {
+  const npmCli = path.join(
+    path.dirname(process.execPath),
+    "node_modules",
+    "npm",
+    "bin",
+    "npm-cli.js",
+  );
+  if (fs.existsSync(npmCli)) {
+    return execFileSync(process.execPath, [npmCli, ...args], {
+      encoding: "utf-8",
+      stdio: ["pipe", "pipe", "pipe"],
+      timeout: 15_000,
+      windowsHide: true,
+    });
+  }
+  return execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", args, {
+    encoding: "utf-8",
+    stdio: ["pipe", "pipe", "pipe"],
+    timeout: 15_000,
+    shell: process.platform === "win32",
+    windowsHide: true,
+  });
+}
+
 function npmViewVersion(spec) {
-  const out = execSync(
-    `npm view ${spec} version --json --prefer-online --registry=https://registry.npmjs.org/`,
-    { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 15_000 },
-  ).trim();
+  if (!SAFE_NPM_SPEC_RE.test(spec)) {
+    throw new Error(`Invalid npm package spec: ${spec}`);
+  }
+  const out = runNpmView([
+    "view",
+    spec,
+    "version",
+    "--json",
+    "--prefer-online",
+    "--registry=https://registry.npmjs.org/",
+  ]).trim();
   if (!out) return null;
   // npm 12 may wrap even an exact match in a one-element array.
   const result = JSON.parse(out);

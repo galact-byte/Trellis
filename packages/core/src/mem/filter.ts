@@ -73,11 +73,18 @@ function real(p: string): string {
   }
   let resolved = existing;
   try {
-    resolved = fs.realpathSync(existing);
+    resolved =
+      process.platform === "win32"
+        ? fs.realpathSync.native(existing)
+        : fs.realpathSync(existing);
   } catch {
     resolved = existing;
   }
   return path.join(resolved, ...missing);
+}
+
+function normalizePathForCompare(p: string): string {
+  return process.platform === "win32" ? p.toLowerCase() : p;
 }
 
 /** True iff `sessionCwd` is within `target` (exact match or descendant
@@ -89,9 +96,10 @@ export function sameProject(
 ): boolean {
   if (!target) return true;
   if (!sessionCwd) return false;
-  const a = real(sessionCwd);
-  const b = real(target);
-  return a === b || a.startsWith(b + path.sep);
+  const a = normalizePathForCompare(real(sessionCwd));
+  const b = normalizePathForCompare(real(target));
+  const prefix = b.endsWith(path.sep) ? b : b + path.sep;
+  return a === b || a.startsWith(prefix);
 }
 
 type SessionWorkspace = Pick<MemSessionInfo, "cwd" | "cwds">;

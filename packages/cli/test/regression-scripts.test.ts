@@ -28,14 +28,14 @@ describe("regression: .trellis/scripts stays byte-identical to templates/trellis
     "packages/cli/src/templates/trellis/scripts",
   );
 
-  function listPyFiles(root: string): string[] {
+  function listScriptFiles(root: string): string[] {
     const found: string[] = [];
     function walk(dir: string, prefix: string): void {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         if (entry.isDirectory()) {
           if (entry.name === "__pycache__") continue;
           walk(path.join(dir, entry.name), `${prefix}${entry.name}/`);
-        } else if (entry.name.endsWith(".py")) {
+        } else if (entry.name.endsWith(".py") || entry.name.endsWith(".cjs")) {
           found.push(`${prefix}${entry.name}`);
         }
       }
@@ -44,14 +44,14 @@ describe("regression: .trellis/scripts stays byte-identical to templates/trellis
     return found.sort();
   }
 
-  const templateFiles = listPyFiles(templateScriptsRoot);
+  const templateFiles = listScriptFiles(templateScriptsRoot);
 
-  it("both trees hold the same set of .py files", () => {
-    const dogfoodFiles = listPyFiles(dogfoodScriptsRoot);
+  it("both trees hold the same set of .py and .cjs files", () => {
+    const dogfoodFiles = listScriptFiles(dogfoodScriptsRoot);
     expect(
       dogfoodFiles,
       "`.trellis/scripts/` and `packages/cli/src/templates/trellis/scripts/` " +
-        "must hold the same .py files — a script added to (or deleted from) " +
+        "must hold the same .py/.cjs files — a script added to (or deleted from) " +
         "one tree must be mirrored in the other.",
     ).toEqual(templateFiles);
   });

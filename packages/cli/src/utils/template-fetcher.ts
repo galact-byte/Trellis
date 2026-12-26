@@ -1063,7 +1063,53 @@ export async function copyDirectoryWithStrategy(
   }
 
   if (strategy === "overwrite" && exists) {
-    await fs.promises.rm(destDir, { recursive: true, force: true });
+    const work = await fs.promises.mkdtemp(
+      path.join(path.dirname(path.resolve(destDir)), ".trellis-install-"),
+    );
+    const staged = path.join(work, "next");
+    const previous = path.join(work, "previous");
+    const publish = async (from: string): Promise<void> => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await fs.promises.rename(from, destDir);
+          return;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (
+            attempt >= 3 ||
+            !["EBUSY", "EPERM", "EACCES"].includes(code ?? "") ||
+            fs.existsSync(destDir)
+          )
+            throw error;
+          await new Promise((resolve) =>
+            setTimeout(resolve, 40 * (attempt + 1)),
+          );
+        }
+      }
+    };
+    let preserveBackup = false;
+    try {
+      await copyAll(srcDir, staged);
+      await fs.promises.rename(destDir, previous);
+      try {
+        await publish(staged);
+      } catch (error) {
+        try {
+          await publish(previous);
+        } catch (rollbackError) {
+          preserveBackup = true;
+          throw new AggregateError(
+            [error, rollbackError],
+            `Template restore failed; original retained at ${previous}`,
+          );
+        }
+        throw error;
+      }
+      return true;
+    } finally {
+      if (!preserveBackup)
+        await fs.promises.rm(work, { recursive: true, force: true });
+    }
   }
 
   if (strategy === "append" && exists) {

@@ -699,9 +699,8 @@ function readDoc(
   ref: string,
   evidence: EvidenceRef,
   discovery: DocDiscovery,
-  budget: number,
   warnings: MemWarning[],
-): RecallRead | undefined {
+): ((budget: number) => RecallRead) | undefined {
   const abs = path.resolve(discovery.root, evidence.path ?? "");
   const real = allowedDocPath(discovery.root, abs);
   const doc = real && discovery.docs.find((d) => d.filePath === real);
@@ -723,8 +722,11 @@ function readDoc(
     warnings,
   );
   const lineageFields = {
-    ...(lineage.superseded ? { status: "superseded" as const }
-      : doc.archived ? { status: "archived" as const } : {}),
+    ...(lineage.superseded
+      ? { status: "superseded" as const }
+      : doc.archived
+        ? { status: "archived" as const }
+        : {}),
     ...(lineage.supersededBy ? { supersededBy: lineage.supersededBy } : {}),
     ...(lineage.fault ? { lineageFault: lineage.fault } : {}),
   };
@@ -733,49 +735,70 @@ function readDoc(
       code: "ref-changed",
       message: "document changed since recall; recall again before using it",
     });
-    return {
+    return () => ({
       ref,
       sourceKind: "doc",
       path: evidence.path,
       text: "",
       changed: true,
       ...lineageFields,
-    };
+    });
   }
-  if (evidence.end > text.length || (evidence.secondary && evidence.secondary.end > text.length)) {
+  if (
+    evidence.end > text.length ||
+    (evidence.secondary && evidence.secondary.end > text.length)
+  ) {
     warnings.push({
       code: "ref-invalid",
       message: "document anchor is out of bounds",
     });
     return undefined;
   }
-  const w = documentWindow(text, documentSections(text), evidence, evidence.secondary, budget);
-  return {
-    ref,
-    sourceKind: "doc",
-    path: evidence.path,
-    title: evidence.path,
-    text: w.excerpt,
-    changed: false,
-    truncated: w.truncated,
-    ...lineageFields,
+  const sections = documentSections(text);
+  return (budget) => {
+    const w = documentWindow(
+      text,
+      sections,
+      evidence,
+      evidence.secondary,
+      budget,
+    );
+    return {
+      ref,
+      sourceKind: "doc",
+      path: evidence.path,
+      title: evidence.path,
+      text: w.excerpt,
+      changed: false,
+      truncated: w.truncated,
+      ...lineageFields,
+    };
   };
 }
 
 function readSession(
+  sessions: Map<MemSourceKind, ReturnType<typeof listAll>>,
   ref: string,
   evidence: EvidenceRef,
   root: string,
-  budget: number,
+  releases: (() => void)[],
   warnings: MemWarning[],
-): RecallRead | undefined {
+): ((budget: number) => RecallRead) | undefined {
   const platform = evidence.platform;
   if (!platform || evidence.id === undefined || evidence.turn === undefined)
     return undefined;
-  const session = listAll(
-    resolveFilter({ cwd: root, platform, limit: WIDE_LIMIT }),
-    warnings,
-  ).find((s) => s.id === evidence.id && sessionInProject(s, root));
+  let candidates = sessions.get(platform);
+  if (!candidates) {
+    candidates = listAll(
+      resolveFilter({ cwd: root, platform, limit: WIDE_LIMIT }),
+      warnings,
+    );
+    sessions.set(platform, candidates);
+    releases.push(...prepareSqliteStores(candidates, warnings));
+  }
+  const session = candidates.find(
+    (s) => s.id === evidence.id && sessionInProject(s, root),
+  );
   if (!session) {
     warnings.push({
       code: "ref-missing",
@@ -795,13 +818,13 @@ function readSession(
       code: "ref-changed",
       message: "dialogue window changed since recall; recall again",
     });
-    return {
+    return () => ({
       ref,
       sourceKind: platform,
       sessionId: session.id,
       text: "",
       changed: true,
-    };
+    });
   }
   if (evidence.end > turn.text.length) {
     warnings.push({
@@ -810,21 +833,14 @@ function readSession(
     });
     return undefined;
   }
-  const window = dialogueWindow(
-    turns,
-    idx,
-    evidence.start,
-    evidence.end,
-    budget,
-  );
-  return {
+  return (budget) => ({
     ref,
     sourceKind: platform,
     title: session.id,
     sessionId: session.id,
-    ...window,
+    ...dialogueWindow(turns, idx, evidence.start, evidence.end, budget),
     changed: false,
-  };
+  });
 }
 
 /** Expand only versioned refs emitted by recall, with one total batch budget. */
@@ -832,67 +848,80 @@ export function readMemRefs(options: ReadMemRefsOptions): RecallReadResult {
   const cwd = options.cwd ?? process.cwd();
   let discovery: DocDiscovery | undefined;
   let historyRoot: string | undefined;
+  const sessions = new Map<MemSourceKind, ReturnType<typeof listAll>>();
   const warnings: MemWarning[] = [];
   const budget = positive(options.maxChars, 4000);
   const reads: RecallRead[] = [];
   let used = 0;
   let truncated = options.refs.length > MAX_REFS;
   const refs = [...new Set(options.refs)].slice(0, MAX_REFS);
-  for (const [index, ref] of refs.entries()) {
-    const evidence = decodeRef(ref);
-    if (!evidence) {
-      warnings.push({
-        code: "ref-invalid",
-        message:
-          "invalid or unversioned ref; run recall to obtain a current ref",
-      });
-      continue;
-    }
-    // Reserve metadata before reading, so one batch cannot grow per-ref caps.
-    const overhead = JSON.stringify({
-      ref,
-      sourceKind: evidence.platform ?? "doc",
-      title: evidence.path ?? evidence.id,
-      ...(evidence.kind === "doc"
-        ? { path: evidence.path }
-        : { sessionId: evidence.id }),
-      text: "",
-      changed: false,
-      truncated: false,
-    }).length;
-    const allowance = Math.floor((budget - used) / (refs.length - index));
-    const remaining = allowance - overhead;
-    if (remaining < 1) {
-      truncated = true;
-      break;
-    }
-    const expand = (cap: number): RecallRead | undefined => {
-      if (evidence.kind === "session") {
-        historyRoot ??= discovery?.root ?? resolveProjectRoot(cwd).root;
-        return readSession(ref, evidence, historyRoot, cap, warnings);
+  const releases: (() => void)[] = [];
+  try {
+    for (const [index, ref] of refs.entries()) {
+      const evidence = decodeRef(ref);
+      if (!evidence) {
+        warnings.push({
+          code: "ref-invalid",
+          message:
+            "invalid or unversioned ref; run recall to obtain a current ref",
+        });
+        continue;
       }
-      if (!discovery) {
-        discovery = discoverDocs(cwd);
-        warnings.push(...discovery.warnings);
+      // Reserve metadata before reading, so one batch cannot grow per-ref caps.
+      const overhead = JSON.stringify({
+        ref,
+        sourceKind: evidence.platform ?? "doc",
+        title: evidence.path ?? evidence.id,
+        ...(evidence.kind === "doc"
+          ? { path: evidence.path }
+          : { sessionId: evidence.id }),
+        text: "",
+        changed: false,
+        truncated: false,
+      }).length;
+      const allowance = Math.floor((budget - used) / (refs.length - index));
+      const remaining = allowance - overhead;
+      if (remaining < 1) {
+        truncated = true;
+        break;
       }
-      return readDoc(ref, evidence, discovery, cap, warnings);
-    };
-    let read = expand(remaining);
-    if (!read) continue;
-    let cap = remaining;
-    while (JSON.stringify(read).length > allowance && cap > 0) {
-      cap -= Math.max(1, JSON.stringify(read).length - allowance);
-      if (cap <= 0) break;
-      read = expand(cap);
-      if (!read) break;
+      // Shrink windows against one snapshot, without repeating I/O or warnings.
+      const expand = (() => {
+        if (evidence.kind === "session") {
+          historyRoot ??= discovery?.root ?? resolveProjectRoot(cwd).root;
+          return readSession(
+            sessions,
+            ref,
+            evidence,
+            historyRoot,
+            releases,
+            warnings,
+          );
+        }
+        if (!discovery) {
+          discovery = discoverDocs(cwd);
+          warnings.push(...discovery.warnings);
+        }
+        return readDoc(ref, evidence, discovery, warnings);
+      })();
+      if (!expand) continue;
+      let read = expand(remaining);
+      let cap = remaining;
+      while (JSON.stringify(read).length > allowance && cap > 0) {
+        cap -= Math.max(1, JSON.stringify(read).length - allowance);
+        if (cap <= 0) break;
+        read = expand(cap);
+      }
+      if (JSON.stringify(read).length > allowance) {
+        truncated = true;
+        continue;
+      }
+      reads.push(read);
+      used += JSON.stringify(read).length;
+      truncated ||= read.truncated === true;
     }
-    if (!read || JSON.stringify(read).length > allowance) {
-      truncated = true;
-      continue;
-    }
-    reads.push(read);
-    used += JSON.stringify(read).length;
-    truncated ||= read.truncated === true;
+  } finally {
+    for (const release of releases) release();
   }
   return { reads, warnings, truncated };
 }

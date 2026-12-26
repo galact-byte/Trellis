@@ -126,6 +126,35 @@ describe("regression: configSectionsAdded (issue-codex-dispatch-mode)", () => {
     expect(result.appended).toBe(0);
   });
 
+  it.each(["0.5.6", "0.5.7", "0.5.11"])(
+    "restores missing Codex guidance exactly once from %s",
+    async (version) => {
+      const { getConfigSectionsAddedBetween } =
+        await import("../src/migrations/index.js");
+      const { applyConfigSectionsAdded } =
+        await import("../src/commands/update.js");
+      const entries = getConfigSectionsAddedBetween(version, "0.6.0").filter(
+        (entry) => entry.sentinel === "codex:",
+      );
+      const file = ".trellis/config.yaml";
+      const target = path.join(tmpDir, file);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, "dispatch_mode: inline\n");
+      const bundled = new Map([
+        [file, fs.readFileSync("src/templates/trellis/config.yaml", "utf8")],
+      ]);
+      expect(applyConfigSectionsAdded(entries, tmpDir, bundled).appended).toBe(
+        1,
+      );
+      expect(applyConfigSectionsAdded(entries, tmpDir, bundled).appended).toBe(
+        0,
+      );
+      expect(fs.readFileSync(target, "utf8")).toMatch(
+        /^dispatch_mode: inline\n[\s\S]*# codex:/,
+      );
+    },
+  );
+
   it("[config-sections] manifest 0.5.7 declares the codex dispatch_mode section", () => {
     const manifestPath = path.join(
       path.dirname(fileURLToPath(import.meta.url)),

@@ -6,14 +6,14 @@
  */
 
 import { existsSync, readFileSync, appendFileSync, readdirSync, realpathSync, statSync } from "fs"
-import { isAbsolute, join, relative, sep } from "path"
+import { isAbsolute, join, relative, resolve, sep } from "path"
 import { platform } from "os"
-import { execSync } from "child_process"
+import { execFileSync } from "child_process"
 import { createHash } from "crypto"
 import { Buffer, isUtf8 } from "buffer"
 import process from "process"
 
-const PYTHON_CMD = platform() === "win32" ? "python" : "python"
+const PYTHON_CMD = platform() === "win32" ? "python" : "python3"
 // Debug logging
 const DEBUG_LOG = "/tmp/trellis-plugin-debug.log"
 
@@ -236,9 +236,30 @@ function budgetedBlock(budget, header, plainPath, content, reason, sizeForIndex)
   return block
 }
 
-/** Read raw file bytes, return null if file doesn't exist. */
+function resolveContainedPath(basePath, candidatePath) {
+  if (typeof candidatePath !== "string" || !candidatePath || isAbsolute(candidatePath)) {
+    return null
+  }
+  const fullPath = resolve(basePath, candidatePath)
+  let realBase
+  let realTarget
+  try {
+    realBase = process.platform === "win32" ? realpathSync.native(basePath) : realpathSync(basePath)
+    realTarget = process.platform === "win32" ? realpathSync.native(fullPath) : realpathSync(fullPath)
+  } catch {
+    return null
+  }
+  const rel = relative(realBase, realTarget)
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    return null
+  }
+  return realTarget
+}
+
+/** Read raw file bytes inside basePath, return null if missing or escaping. */
 function readFileBytes(basePath, filePath) {
-  const fullPath = isAbsolute(filePath) ? filePath : join(basePath, filePath)
+  const fullPath = resolveContainedPath(basePath, filePath)
+  if (!fullPath) return null
   try {
     if (!statSync(fullPath).isFile()) return null
   } catch {
@@ -276,7 +297,8 @@ function materializeFile(basePath, filePath, reason, limits, budget) {
  */
 function materializeDirectory(basePath, dirPath, reason, limits, budget, maxFiles = 20) {
   const blocks = []
-  const fullPath = isAbsolute(dirPath) ? dirPath : join(basePath, dirPath)
+  const fullPath = resolveContainedPath(basePath, dirPath)
+  if (!fullPath) return blocks
 
   let files
   try {
@@ -523,11 +545,12 @@ export class TrellisContext {
 
   runScript(scriptPath, cwd = null, contextKey = null) {
     try {
-      const result = execSync(`${PYTHON_CMD} "${scriptPath}"`, {
+      const result = execFileSync(PYTHON_CMD, [scriptPath], {
         cwd: cwd || this.directory,
         timeout: 10000,
         encoding: "utf-8",
         stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
         env: {
           ...process.env,
           ...(contextKey ? { TRELLIS_CONTEXT_ID: contextKey } : {}),

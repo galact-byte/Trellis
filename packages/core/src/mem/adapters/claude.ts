@@ -20,7 +20,7 @@ import {
   readJsonl,
   readJsonlFirst,
 } from "../internal/jsonl.js";
-import { CLAUDE_PROJECTS, claudeProjectDirFromCwd } from "../internal/paths.js";
+import { CLAUDE_PROJECTS } from "../internal/paths.js";
 import { parseTaskPyCommandsAll } from "../phase.js";
 import { searchInDialogue } from "../search.js";
 import type {
@@ -86,19 +86,10 @@ export function claudeListSessions(
 ): MemSessionInfo[] {
   if (!fs.existsSync(CLAUDE_PROJECTS)) return [];
   const out: MemSessionInfo[] = [];
-  const allDirs = (): string[] =>
-    fs.readdirSync(CLAUDE_PROJECTS).map((d) => path.join(CLAUDE_PROJECTS, d));
-  // --cwd fast path: derive the single project dir from the cwd. If the
-  // derived name does not exist on disk (e.g. Claude changed its sanitization
-  // scheme), fall back to scanning every project dir — the per-session
-  // `sameProject(cwd, f.cwd)` check below still scopes the results, so we never
-  // silently return 0.
-  const projectDirs: string[] = f.cwd
-    ? (() => {
-        const derived = claudeProjectDirFromCwd(f.cwd);
-        return fs.existsSync(derived) ? [derived] : allDirs();
-      })()
-    : allDirs();
+  // Encoded directory names cannot identify all descendants and aliases.
+  const projectDirs = fs
+    .readdirSync(CLAUDE_PROJECTS)
+    .map((d) => path.join(CLAUDE_PROJECTS, d));
 
   for (const dir of projectDirs) {
     let entries: fs.Dirent[];

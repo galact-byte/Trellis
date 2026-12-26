@@ -1197,6 +1197,9 @@ describe("configurePlatform", () => {
       path.join(tmpDir, ".snow", "hooks", "beforeSubAgentStart.json"),
       "utf-8",
     );
+    for (const hook of [sessionHook, userHook, subHook]) {
+      expect(hook).toContain("node .trellis/scripts/python.cjs .snow/hooks/");
+    }
     expect(sessionHook).toContain("write-trellis-context.py session");
     expect(userHook).toContain("write-trellis-context.py user");
     expect(subHook).toContain("write-trellis-context.py subagent");

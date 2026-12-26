@@ -1628,6 +1628,23 @@ describe("opencode inject-workflow-state layered default (parity with Python)", 
       .join("\n\n");
   }
 
+  it("uses the selected workflow for startup and its inline turn variant", async () => {
+    writeFileSync(
+      join(dir, ".trellis/config.yaml"),
+      "default_workflow: tdd\ndispatch_mode: inline\n",
+    );
+    writeFileSync(
+      join(dir, ".trellis/workflows/tdd.md"),
+      "## Phase Index\nTEAM_INDEX\n## Phase 1: Plan\n" +
+        noTaskBlock("DEFAULT_TURN") +
+        "[workflow-state:no_task-inline]\nINLINE_TURN\n[/workflow-state:no_task-inline]\n",
+    );
+    expect(await breadcrumb()).toContain("INLINE_TURN");
+    expect(buildSessionContext(new TrellisContext(dir))).toContain(
+      "TEAM_INDEX",
+    );
+  });
+
   it("no config -> global breadcrumb", async () => {
     expect(await breadcrumb()).toContain("GLOBAL_BREADCRUMB");
   });

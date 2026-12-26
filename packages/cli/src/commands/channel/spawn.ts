@@ -45,6 +45,8 @@ export interface SpawnOptions {
   /** Trellis jsonl manifests to expand into the system prompt. */
   jsonls?: string[];
   scope?: string;
+  /** Channel location for run; standalone spawn's cwd only selects the worker directory. */
+  channelCwd?: string;
   /** Identity recorded as the `spawned` event author. Defaults to
    *  the calling worker (`TRELLIS_CHANNEL_AS` env) or "main". */
   by?: string;
@@ -165,6 +167,7 @@ export async function channelSpawn(
 ): Promise<{ pid: number; log: string; worker: string }> {
   const ref = resolveExistingChannelRef(channelName, {
     scope: parseChannelScope(opts.scope),
+    cwd: opts.channelCwd,
   });
   if (!fs.existsSync(channelDir(channelName, ref.project))) {
     throw new Error(

@@ -183,7 +183,13 @@ function locked<T>(
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ESRCH") throw err;
     }
-    fs.unlinkSync(lock);
+    const stale = `${lock}.stale.${process.pid}.${Date.now()}`;
+    try {
+      fs.renameSync(lock, stale);
+      fs.unlinkSync(stale);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
   }
   fs.writeFileSync(lock, String(process.pid), { flag: "wx" });
   try {
@@ -193,7 +199,13 @@ function locked<T>(
       );
     return action(journal);
   } finally {
-    fs.unlinkSync(lock);
+    try {
+      if (fs.readFileSync(lock, "utf8").trim() === String(process.pid)) {
+        fs.unlinkSync(lock);
+      }
+    } catch {
+      // already gone
+    }
   }
 }
 export function workspace(command: string, options: Options = {}): Result {
@@ -229,7 +241,7 @@ export function workspace(command: string, options: Options = {}): Result {
           (b.mirror &&
             (overlaps(project, b.mirror) ||
               (overlaps(mirror, b.mirror) &&
-                !(restoring && mirror === b.mirror))))
+                !(restoring && fold(mirror) === fold(b.mirror)))))
         )
           throw new Error("Workspace already bound or overlapping");
       }

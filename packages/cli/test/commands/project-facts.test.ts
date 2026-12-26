@@ -31,6 +31,20 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+it("keeps version and facts output parseable in older projects", () => {
+  writeFileSync(join(root, ".trellis/.version"), "0.11.0");
+  const version = execFileSync(process.execPath, [cli, "--version"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  expect(version.trim()).toMatch(/^\d+\.\d+\.\d+[^\s]*$/);
+  const facts = execFileSync(process.execPath, [cli, "mem", "facts", "list"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  expect(JSON.parse(facts)).toMatchObject({ facts: [] });
+});
+
 it("persists only project facts and rejects stale changes", () => {
   const add = ["add", "db", "user", "Fixture network is offline"];
   expect(facts(...add).status).toBe(0);
@@ -82,6 +96,27 @@ require('node:module').syncBuiltinESMExports();`,
     revision: 2,
     facts: [{ key: "db", text: "offline" }, { key: "ui" }],
   });
+});
+
+it("does not publish an empty lock if owner creation is interrupted", () => {
+  expect(facts("add", "db", "user", "offline").status).toBe(0);
+  writeFileSync(
+    join(root, "owner.cjs"),
+    `const fs = require('node:fs');
+const mkdir = fs.mkdirSync;
+fs.mkdirSync = (path, options) => {
+  if (/[.][0-9]+[.][a-f0-9-]{36}$/.test(path)) process.exit(73);
+  return mkdir(path, options);
+};
+require('node:module').syncBuiltinESMExports();`,
+  );
+  const interrupted = spawnSync(
+    process.execPath,
+    ["-r", "./owner.cjs", cli, "mem", "facts", "add", "ui", "user", "compact"],
+    { cwd: root, windowsHide: true },
+  );
+  expect(interrupted.status).toBe(73);
+  expect(facts("add", "ui", "user", "compact").status).toBe(0);
 });
 
 it("leaves an occupied lock and the last snapshot intact", () => {

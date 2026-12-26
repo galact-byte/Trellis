@@ -1839,6 +1839,16 @@ describe("review regressions: source boundaries and evidence", () => {
     }
   });
 
+  it("discovers each platform once per read batch", () => {
+    claudeSessions(["a", "b"].map((id) => ({ id, turns: [{ role: "user", text: `needle ${id}` }] })));
+    const result = recallMem({ cwd: root, source: "history", query: "needle" });
+    const list = vi.mocked(MEM_PLATFORMS.claude.list);
+    list.mockClear();
+    const batch = readMemRefs({ cwd: root, refs: result.hits.map((hit) => hit.ref) });
+    expect(batch.reads).toHaveLength(2);
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
   it("applies read budget across a batch, not once per ref", () => {
     write("docs/a.md", "needle " + "abc ".repeat(1000));
     write("docs/b.md", "needle " + "def ".repeat(1000));
@@ -1886,6 +1896,19 @@ describe("review regressions: source boundaries and evidence", () => {
     expect(result.warnings).toHaveLength(3);
   });
 
+  it("extracts only once when escaped dialogue needs a smaller window", () => {
+    vi.mocked(MEM_PLATFORMS.claude.list).mockReturnValue([
+      { id: "quoted", platform: "claude", cwd: root, filePath: "quoted.jsonl" },
+    ]);
+    const extract = vi.spyOn(MEM_PLATFORMS.claude, "extract").mockReturnValue([
+      { role: "user", text: "needle " + 'text "'.repeat(1000) },
+    ]);
+    const ref = recallMem({ source: "history", cwd: root, query: "needle" }).hits[0]?.ref ?? "";
+    extract.mockClear();
+    const result = readMemRefs({ cwd: root, refs: [ref], maxChars: 900 });
+    expect(result.reads[0]?.text).toContain("needle");
+    expect(extract).toHaveBeenCalledOnce();
+  });
   it("preserves a dialogue hit when a preceding turn exceeds the entire read budget", () => {
     vi.mocked(MEM_PLATFORMS.claude.list).mockReturnValue([
       {

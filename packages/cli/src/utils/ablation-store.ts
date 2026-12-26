@@ -275,7 +275,10 @@ export function fingerprintsEqual(
 }
 
 export function canonicalProjectRoot(cwd: string): string {
-  return fs.realpathSync(cwd);
+  const root = fs.realpathSync(cwd);
+  return process.platform === "win32"
+    ? root.replace(/^[a-z]:/, (drive) => drive.toUpperCase())
+    : root;
 }
 
 export function projectKey(projectRoot: string): string {
@@ -296,7 +299,18 @@ export function getTransactionPaths(
 ): TransactionPaths {
   const canonical = canonicalProjectRoot(projectRoot);
   assertExternalStateRoot(canonical, stateRoot);
-  const key = projectKey(canonical);
+  let key = projectKey(canonical);
+  // Preserve access to transactions written before drive-letter normalization.
+  if (process.platform === "win32" && /^[A-Z]:/.test(canonical)) {
+    const legacy = sha256(canonical[0].toLowerCase() + canonical.slice(1));
+    if (lstatIfPresent(path.join(stateRoot, legacy))) {
+      if (lstatIfPresent(path.join(stateRoot, key)))
+        throw new Error(
+          "Multiple ablation transactions found for this project",
+        );
+      key = legacy;
+    }
+  }
   const transactionDir = path.join(stateRoot, key);
   return {
     stateRoot,
@@ -572,8 +586,14 @@ export function loadAblationTransaction(
   }
   const state = parseAblationState(raw);
   if (
-    state.projectRoot !== canonical ||
-    state.projectKey !== projectKey(canonical)
+    (state.projectRoot !== canonical &&
+      !(
+        process.platform === "win32" &&
+        /^[A-Z]:/.test(canonical) &&
+        state.projectRoot === canonical[0].toLowerCase() + canonical.slice(1)
+      )) ||
+    state.projectKey !== sha256(state.projectRoot) ||
+    state.projectKey !== path.basename(paths.transactionDir)
   ) {
     throw new Error("Ablation state does not belong to this project.");
   }
@@ -607,10 +627,12 @@ function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
   }
 }
+
+const EMPTY_LOCK_GRACE_MS = 1000;
 
 function acquireProjectLock(paths: TransactionPaths): void {
   ensurePrivateDirectory(paths.stateRoot);
@@ -627,19 +649,37 @@ function acquireProjectLock(paths: TransactionPaths): void {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
 
-    let holderPid = 0;
+    let raw = "";
     try {
-      holderPid = Number(fs.readFileSync(paths.lockFile, "utf-8").trim());
+      raw = fs.readFileSync(paths.lockFile, "utf-8").trim();
     } catch {
       continue;
     }
+    if (!raw) {
+      try {
+        if (
+          Date.now() - fs.statSync(paths.lockFile).mtimeMs <
+          EMPTY_LOCK_GRACE_MS
+        ) {
+          throw new Error(
+            "Another Trellis ablation operation is starting for this project; retry the command.",
+          );
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+        continue;
+      }
+    }
+    const holderPid = Number(raw);
     if (holderPid && pidAlive(holderPid)) {
       throw new Error(
         `Another Trellis ablation operation is already in progress for this project (pid ${holderPid}).`,
       );
     }
+    const stale = `${paths.lockFile}.stale.${process.pid}.${Date.now()}`;
     try {
-      fs.unlinkSync(paths.lockFile);
+      fs.renameSync(paths.lockFile, stale);
+      fs.unlinkSync(stale);
     } catch {
       // A concurrent process changed the lock; retry the atomic create once.
     }

@@ -309,6 +309,24 @@ describe("scrubHooksJson — flat schema", () => {
     expect(fullyEmpty).toBe(false);
   });
 
+  it("removes Copilot dispatch commands only for the deleted script", () => {
+    const script = ".github/copilot/hooks/inject-subagent-context.py";
+    const run = `node .trellis/scripts/python.cjs ${script} copilot`;
+    const user = { bash: `echo ${run} check` };
+    const input = JSON.stringify({
+      hooks: {
+        preToolUse: [{ bash: `${run} check` }, user],
+        userPromptSubmitted: [{ powershell: `${run} submit` }],
+      },
+    });
+    expect(JSON.parse(scrubHooksJson(input, [script], "flat").content)).toEqual(
+      { hooks: { preToolUse: [user] } },
+    );
+    expect(JSON.parse(scrubHooksJson(input, [], "flat").content)).toEqual(
+      JSON.parse(input),
+    );
+  });
+
   it("matches Copilot bash/powershell command fields", () => {
     const copilotPaths = [
       ".github/copilot/hooks/session-start.py",

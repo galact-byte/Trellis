@@ -38,14 +38,20 @@ export function readJsonl<T>(
     });
     return;
   }
+  const MAX_LINE_CHARS = 4 * 1024 * 1024;
   const buf = Buffer.alloc(CHUNK);
   const decoder = new StringDecoder("utf8");
   let leftover = "";
+  let skippingOversize = false;
   let lineNumber = 0;
   let malformed = 0;
   let firstMalformed = 0;
-  const consume = (line: string): boolean => {
+  const consume = (rawLine: string): boolean => {
     lineNumber++;
+    const line =
+      lineNumber === 1 && rawLine.charCodeAt(0) === 0xfeff
+        ? rawLine.slice(1)
+        : rawLine;
     if (line.charCodeAt(0) !== OPEN_BRACE) return false;
     let raw: unknown;
     try {
@@ -63,12 +69,27 @@ export function readJsonl<T>(
     while (!stop) {
       const n = fs.readSync(fd, buf, 0, CHUNK, null);
       if (n === 0) break;
-      const chunk = leftover + decoder.write(buf.subarray(0, n));
+      const piece = decoder.write(buf.subarray(0, n));
+      const chunk = skippingOversize ? piece : leftover + piece;
       let from = 0;
+      if (skippingOversize) {
+        const nl = chunk.indexOf("\n");
+        if (nl === -1) continue;
+        skippingOversize = false;
+        leftover = "";
+        from = nl + 1;
+      }
       while (true) {
         const nl = chunk.indexOf("\n", from);
         if (nl === -1) {
           leftover = chunk.slice(from);
+          if (leftover.length > MAX_LINE_CHARS) {
+            lineNumber++;
+            malformed++;
+            if (!firstMalformed) firstMalformed = lineNumber;
+            leftover = "";
+            skippingOversize = true;
+          }
           break;
         }
         const line = chunk.slice(from, nl);
@@ -79,7 +100,7 @@ export function readJsonl<T>(
         }
       }
     }
-    if (!stop) {
+    if (!stop && !skippingOversize) {
       leftover += decoder.end();
       if (leftover) consume(leftover);
     }
@@ -97,12 +118,12 @@ export function readJsonl<T>(
 }
 
 /** Read just the first parseable JSONL object (stops after one line). */
-export function readJsonlFirst<T>(file: string): T | undefined {
+export function readJsonlFirst<T>(file: string, warnings?: MemWarning[]): T | undefined {
   let result: T | undefined;
   readJsonl<T>(file, (obj) => {
     result = obj;
     return "stop";
-  });
+  }, warnings);
   return result;
 }
 
@@ -112,6 +133,7 @@ export function findInJsonl<T>(
   file: string,
   predicate: (obj: T) => boolean,
   maxLines = 200,
+  warnings?: MemWarning[],
 ): T | undefined {
   let count = 0;
   let hit: T | undefined;
@@ -122,7 +144,7 @@ export function findInJsonl<T>(
       return "stop";
     }
     if (count >= maxLines) return "stop";
-  });
+  }, warnings);
   return hit;
 }
 

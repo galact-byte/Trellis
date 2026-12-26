@@ -28,7 +28,7 @@
     "typecheck": "tsc --noEmit",
     "lint:py": "basedpyright",
     "lint:all": "pnpm lint && pnpm lint:py",
-    "prepublishOnly": "pnpm test && pnpm run build && cp ../../README.md ../../LICENSE .",
+    "prepublishOnly": "pnpm test && pnpm run build && node -e \"for (const file of ['README.md','LICENSE']) require('node:fs').copyFileSync('../../'+file,file)\"",
     "release": "node scripts/release.js patch",
     "release:minor": "node scripts/release.js minor",
     "release:major": "node scripts/release.js major",
@@ -79,6 +79,7 @@
   },
   "files": [
     "dist",
+    "!dist/migrations/manifests/0.0.0-stage.json",
     "bin",
     "README.md",
     "LICENSE"

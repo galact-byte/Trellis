@@ -49,16 +49,23 @@ export interface Argv {
 }
 
 export function parseArgv(argv: readonly string[]): Argv {
-  const cmd = argv[0] ?? "list";
+  const cmd = argv[0] === "-h" ? "help" : (argv[0] ?? "list");
   const positional: string[] = [];
   const flags: Record<string, string | boolean> = {};
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i];
     if (a === undefined) continue;
-    if (a.startsWith("--")) {
+    if (a === "-h") {
+      flags.help = true;
+    } else if (a.startsWith("--")) {
       const key = a.slice(2);
       const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith("--")) {
+      if (
+        !["json", "global", "include-children", "help", "h"].includes(key) &&
+        next !== undefined &&
+        next !== "-h" &&
+        !next.startsWith("--")
+      ) {
         flags[key] = next;
         i++;
       } else {

@@ -22,6 +22,7 @@ vi.mock("inquirer", () => ({
 
 vi.mock("node:child_process", () => ({
   execSync: vi.fn().mockReturnValue(""),
+  execFileSync: vi.fn().mockReturnValue(""),
 }));
 
 const registryDownload = vi.hoisted(() => ({
@@ -55,7 +56,7 @@ import {
   COPILOT_INSTRUCTIONS_PATH,
   getCopilotInstructions,
 } from "../../src/templates/copilot/index.js";
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 
 // eslint-disable-next-line @typescript-eslint/no-empty-function
 const noop = () => {};
@@ -129,6 +130,11 @@ describe("init() integration", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("validates an explicit workflow on reinit rather than silently returning", async () => {
+    await init({ yes: true, pi: true });
+    await expect(init({ yes: true, workflow: "local-does-not-exist" })).rejects.toThrow();
   });
 
   it("#1 creates expected directory structure with defaults", async () => {
@@ -1040,16 +1046,18 @@ describe("init() integration", () => {
   it("#7 passes developer name to init_developer script", async () => {
     await init({ yes: true, user: "testdev" });
 
-    const calls = vi.mocked(execSync).mock.calls;
+    const calls = vi.mocked(execFileSync).mock.calls;
     const match = calls.find(
-      ([cmd]) => typeof cmd === "string" && cmd.includes("init_developer.py"),
+      ([, args]) =>
+        Array.isArray(args) &&
+        args.some((arg) => String(arg).includes("init_developer.py")),
     );
     expect(match).toBeDefined();
-    const command = String((match as [unknown])[0]);
+    const [exe, args] = match as [string, string[]];
     const expectedPythonCmd =
       process.platform === "win32" ? "python" : "python3";
-    expect(command).toContain(`${expectedPythonCmd} "`);
-    expect(command).toContain('"testdev"');
+    expect(exe).toBe(expectedPythonCmd);
+    expect(args).toContain("testdev");
   });
 
   it("#7b throws when the selected Python command is below 3.9", async () => {

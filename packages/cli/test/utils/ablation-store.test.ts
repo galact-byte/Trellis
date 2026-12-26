@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import os from "node:os";
@@ -89,6 +90,43 @@ describe("ablation-store", () => {
       force: true,
     });
   }
+
+  it.runIf(process.platform === "win32")(
+    "loads a transaction across drive letter case changes",
+    () => {
+      const tx = stage();
+      const other = projectDir.replace(/^[A-Za-z]/, (c) =>
+        c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase(),
+      );
+      expect(loadAblationTransaction(other)?.paths.transactionDir).toBe(
+        tx.paths.transactionDir,
+      );
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "finds legacy lowercase drive transactions and rejects ambiguous state",
+    () => {
+      const tx = stage();
+      const projectRoot = tx.state.projectRoot.replace(/^[A-Z]/, (c) =>
+        c.toLowerCase(),
+      );
+      const key = createHash("sha256").update(projectRoot).digest("hex");
+      const legacy = path.join(stateRoot, key);
+      fs.writeFileSync(
+        tx.paths.stateFile,
+        JSON.stringify({ ...tx.state, projectRoot, projectKey: key }),
+      );
+      fs.renameSync(tx.paths.transactionDir, legacy);
+      expect(loadAblationTransaction(projectDir)?.paths.transactionDir).toBe(
+        legacy,
+      );
+      fs.mkdirSync(tx.paths.transactionDir);
+      expect(() => loadAblationTransaction(projectDir)).toThrow(
+        /Multiple ablation/,
+      );
+    },
+  );
 
   it("derives a stable full-width project identity", () => {
     const key = projectKey(projectDir);

@@ -184,8 +184,12 @@ export function recoverTransaction(
     changes: Change[];
   };
   const { version, changes } = pending;
-  if ((version === 2 ? pending.target : pending.dir) !== dir)
-    throw new Error("Different transaction target");
+  const expectedDir = version === 2 ? pending.target : pending.dir;
+  const sameDir =
+    process.platform === "win32"
+      ? expectedDir?.toLowerCase() === dir.toLowerCase()
+      : expectedDir === dir;
+  if (!sameDir) throw new Error("Different transaction target");
   const progress = journal + ".progress";
   safePath(progress);
   if (version === 2) {
@@ -239,11 +243,14 @@ export function transact(
     journal,
     JSON.stringify({ target: dir, changes, version: 2 }),
   );
+  let unreceiptedWrite = false;
   try {
     for (const change of changes) {
-      apply(dir, change, false, () =>
-        state.receipts.push(identity(path.join(dir, change.key))),
-      );
+      apply(dir, change, false, () => {
+        unreceiptedWrite = true;
+        state.receipts.push(identity(path.join(dir, change.key)));
+        unreceiptedWrite = false;
+      });
       checkpoint();
     }
     const data = finish();
@@ -251,6 +258,11 @@ export function transact(
     checkpoint();
     if (data) writeFileAtomic(registry, data);
   } catch (error) {
+    // If a write occurred without a recorded receipt, preserve the journal
+    // so --recover can reconcile instead of silently dropping recovery state.
+    if (unreceiptedWrite) {
+      throw error;
+    }
     rollback(dir, changes.slice(0, state.receipts.length), state.receipts);
     fs.unlinkSync(journal);
     fs.unlinkSync(progress);

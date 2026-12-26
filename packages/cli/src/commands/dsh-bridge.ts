@@ -41,7 +41,6 @@ function findDsh(): { version: string; entry: string } | undefined {
     const version = packageVersion(root, "@deepseek-ai/dsh");
     const entry = path.join(root, "lib/bin.js");
     if (version && fs.existsSync(entry)) return { version, entry };
-    return;
   }
 }
 

@@ -22,6 +22,18 @@ import {
 // =============================================================================
 
 describe("parseArgv", () => {
+  it("recognizes short help before and after the subcommand", () => {
+    expect(parseArgv(["-h"]).cmd).toBe("help");
+    expect(parseArgv(["list", "-h"]).flags.help).toBe(true);
+  });
+  it.each(["json", "global", "include-children"])(
+    "keeps positional arguments after --%s",
+    (flag) => {
+      expect(parseArgv(["search", `--${flag}`, "term"])).toEqual(
+        parseArgv(["search", "term", `--${flag}`]),
+      );
+    },
+  );
   it("defaults cmd to 'list' when argv is empty", () => {
     const r = parseArgv([]);
     expect(r.cmd).toBe("list");

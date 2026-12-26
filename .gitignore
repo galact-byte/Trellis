@@ -201,3 +201,7 @@ AGENTS.md
 # Local project facts and internal verification notes
 /.trellis/.memory/
 /CHANGES.md
+
+# Generated CLI package metadata
+/packages/cli/README.md
+/packages/cli/LICENSE

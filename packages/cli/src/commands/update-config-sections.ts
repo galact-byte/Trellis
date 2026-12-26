@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import chalk from "chalk";
+import { writeFileAtomic } from "../utils/atomic-write.js";
 import type { ConfigSectionAdded } from "../types/migration.js";
 
 /**
@@ -92,7 +93,7 @@ export function applyConfigSectionsAdded(
     const separator = userContent.endsWith("\n") ? "\n" : "\n\n";
     const newContent = userContent + separator + section + "\n";
     try {
-      fs.writeFileSync(targetPath, newContent);
+      writeFileAtomic(targetPath, newContent);
     } catch {
       continue;
     }

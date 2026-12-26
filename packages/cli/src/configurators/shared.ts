@@ -85,7 +85,12 @@ export function replacePythonCommandLiterals(content: string): string {
   return content
     .split("\n")
     .map((line) =>
-      line.startsWith("#!") ? line : line.replaceAll("python3", target),
+      line.startsWith("#!")
+        ? line
+        : line.replace(
+            /(["'])python3\1|\bpython3\b/g,
+            (match, quote?: string) => (quote ? match : target),
+          ),
     )
     .join("\n");
 }
@@ -113,7 +118,7 @@ export function resolveProjectHooks(content: string): string {
     "const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])";
   return resolvePlaceholders(
     content.replace(
-      /\{\{PYTHON_CMD\}\} (?:-X utf8 )?(\.(?:codex|claude|gemini|factory|qoder|codebuddy|kiro|trae|cursor)\/hooks\/(?:inject-[\w-]+|session-start)\.py)"/g,
+      /\{\{PYTHON_CMD\}\} (?:-X utf8 )?(\.(?:codex|claude|gemini|factory|qoder|codebuddy|kiro|trae|cursor|devin)\/hooks\/(?:inject-[\w-]+|session-start)\.py)"/g,
       `node -e \\"${runner}\\" $1"`,
     ),
   );

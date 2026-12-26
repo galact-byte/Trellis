@@ -103,8 +103,8 @@ async function killLocked(
   } else {
     try {
       process.kill(supervisorPid, "SIGTERM");
-    } catch {
-      // already dead
+    } catch (err) {
+      if (alive(supervisorPid)) throw err;
     }
   }
 
@@ -132,6 +132,19 @@ async function killLocked(
         reason: "explicit-kill",
         signal: "SIGKILL",
         detail: "grace expired, supervisor SIGKILL'd by CLI",
+      },
+      project,
+    );
+  } else if (!opts.force && process.platform === "win32") {
+    // Windows terminates the supervisor without invoking its SIGTERM handler.
+    await appendEvent(
+      channelName,
+      {
+        kind: "killed",
+        by: "cli:kill",
+        worker: opts.as,
+        reason: "explicit-kill",
+        signal: "SIGTERM",
       },
       project,
     );

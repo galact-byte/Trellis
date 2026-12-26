@@ -322,7 +322,7 @@ describe("init() joiner onboarding", () => {
         options?: fs.WriteFileOptions,
       ) => {
         const pathStr = String(filePath);
-        if (pathStr.includes("00-join-eve") && pathStr.endsWith("task.json")) {
+        if (pathStr.includes("00-join-eve") && pathStr.includes("task.json")) {
           throw new Error("simulated write failure");
         }
         return originalWriteFileSync(filePath, data, options);

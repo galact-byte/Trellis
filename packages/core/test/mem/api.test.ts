@@ -898,6 +898,11 @@ describe("extractMemDialogue", () => {
     expect(result.phase).toBe("all");
   });
 
+  it("matches all grep terms in any order within one turn", () => {
+    const result = extractMemDialogue({ sessionId, filter: { cwd: projectCwd }, grep: "HEAP cache" });
+    expect(result.turns.map((turn) => turn.text)).toEqual(["great, can you find the cache in our heap dump?"]);
+  });
+
   it("filters turns by grep after phase slicing", () => {
     const result = extractMemDialogue({
       sessionId,

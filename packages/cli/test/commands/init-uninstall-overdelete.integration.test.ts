@@ -205,6 +205,34 @@ describe("init + uninstall: manifest accuracy + homedir guard", () => {
 
   // ----- R3: poisoned-manifest self-heal -----
 
+  it.each(["update", "uninstall"])(
+    "cancelled %s preserves hashes",
+    async (cmd) => {
+      await init({ yes: true, claude: true, force: true });
+      const hashes = loadHashes(tmpDir);
+      hashes[".codex/sessions/user.jsonl"] = "unowned";
+      saveHashes(tmpDir, hashes);
+      fs.writeFileSync(path.join(tmpDir, ".trellis", "workflow.md"), "local");
+      vi.mocked(inquirer.prompt).mockResolvedValue({ proceed: false });
+      if (cmd === "update") await update({});
+      else {
+        const tty = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+        Object.defineProperty(process.stdin, "isTTY", {
+          configurable: true,
+          value: true,
+        });
+        try {
+          await uninstall({});
+        } finally {
+          if (tty) Object.defineProperty(process.stdin, "isTTY", tty);
+          else Reflect.deleteProperty(process.stdin, "isTTY");
+        }
+      }
+      expect(inquirer.prompt).toHaveBeenCalled();
+      expect(loadHashes(tmpDir)).toEqual(hashes);
+    },
+  );
+
   it("#R3.1 update silently prunes orphan manifest entries", async () => {
     // First, run a clean init.
     await init({ yes: true, claude: true, force: true });
@@ -225,9 +253,7 @@ describe("init + uninstall: manifest accuracy + homedir guard", () => {
     await update({});
 
     // The orphan entry is silently pruned; user file is untouched.
-    expect(loadHashes(tmpDir)).not.toHaveProperty(
-      ".codex/sessions/user.jsonl",
-    );
+    expect(loadHashes(tmpDir)).not.toHaveProperty(".codex/sessions/user.jsonl");
     expect(fs.existsSync(userFile)).toBe(true);
   });
 
@@ -326,11 +352,11 @@ describe("init + uninstall: manifest accuracy + homedir guard", () => {
     try {
       vi.spyOn(process, "cwd").mockReturnValue(fakeHome);
 
-      const exitSpy = vi
-        .spyOn(process, "exit")
-        .mockImplementation(((code?: number) => {
-          throw new Error(`process.exit(${code ?? 0})`);
-        }) as never);
+      const exitSpy = vi.spyOn(process, "exit").mockImplementation(((
+        code?: number,
+      ) => {
+        throw new Error(`process.exit(${code ?? 0})`);
+      }) as never);
 
       await withFakeHome(fakeHome, async () => {
         await expect(init({ yes: true, force: true })).rejects.toThrow(
@@ -350,16 +376,14 @@ describe("init + uninstall: manifest accuracy + homedir guard", () => {
     // Set up a valid trellis project, then pretend its cwd is the homedir.
     await init({ yes: true, claude: true, force: true });
 
-    const exitSpy = vi
-      .spyOn(process, "exit")
-      .mockImplementation(((code?: number) => {
-        throw new Error(`process.exit(${code ?? 0})`);
-      }) as never);
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(((
+      code?: number,
+    ) => {
+      throw new Error(`process.exit(${code ?? 0})`);
+    }) as never);
 
     await withFakeHome(tmpDir, async () => {
-      await expect(uninstall({ yes: true })).rejects.toThrow(
-        "process.exit(1)",
-      );
+      await expect(uninstall({ yes: true })).rejects.toThrow("process.exit(1)");
     });
     expect(exitSpy).toHaveBeenCalledWith(1);
 

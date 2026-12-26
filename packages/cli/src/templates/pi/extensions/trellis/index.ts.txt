@@ -487,7 +487,8 @@ function cmdHasTrellisCtx(cmd: string) {
   return (
     /^export\s+TRELLIS_CONTEXT_ID=/.test(t) ||
     /^TRELLIS_CONTEXT_ID=/.test(t) ||
-    /^env\s+.*TRELLIS_CONTEXT_ID=/.test(t)
+    /^env\s+.*TRELLIS_CONTEXT_ID=/.test(t) ||
+    /^\$env:TRELLIS_CONTEXT_ID\s*=/i.test(t)
   );
 }
 function fmtDur(ms: number) {
@@ -918,14 +919,38 @@ function budgetedBlock(
   return block;
 }
 function readFileBytes(basePath: string, filePath: string): Buffer | null {
-  const full = join(basePath, filePath);
+  if (isAbsolute(filePath)) return null;
+  const full = resolve(basePath, filePath);
+  let realBase: string;
+  let realFull: string;
   try {
-    if (!statSync(full).isFile()) return null;
+    realBase =
+      process.platform === "win32"
+        ? realpathSync.native(basePath)
+        : realpathSync(basePath);
+    realFull =
+      process.platform === "win32"
+        ? realpathSync.native(full)
+        : realpathSync(full);
+  } catch {
+    return null;
+  }
+  const rel = relative(realBase, realFull);
+  if (
+    !rel ||
+    rel === ".." ||
+    rel.startsWith(`..${sep}`) ||
+    isAbsolute(rel)
+  ) {
+    return null;
+  }
+  try {
+    if (!statSync(realFull).isFile()) return null;
   } catch {
     return null;
   }
   try {
-    return readFileSync(full);
+    return readFileSync(realFull);
   } catch {
     return null;
   }
@@ -1862,10 +1887,18 @@ function runPi(
       if (shutdownTimer || settled) return;
       shutdownTimer = setTimeout(() => {
         finish(exitCode === undefined ? cli.exitCode ?? (ended ? 0 : null) : exitCode);
-        if (cli.exitCode === null && exitCode === undefined) cli.kill("SIGKILL");
+        if (cli.exitCode === null && exitCode === undefined) {
+          if (process.platform === "win32" && cli.pid) {
+            spawnSync("taskkill.exe", ["/PID", String(cli.pid), "/T", "/F"], {
+              windowsHide: true, timeout: 2000, stdio: "ignore",
+            });
+          }
+          terminate("SIGKILL");
+        }
         cli.stdout?.destroy?.();
         cli.stderr?.destroy?.();
       }, CHILD_SHUTDOWN_MS);
+      shutdownTimer?.unref?.();
     }
     cli.on("exit", code => { exitCode = code; scheduleFinish(); });
     cli.on("close", finish);

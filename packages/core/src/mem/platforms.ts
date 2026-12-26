@@ -134,7 +134,7 @@ export const MEM_PLATFORMS: Record<MemSourceKind, MemPlatformAdapter> = {
   },
   pi: {
     phaseSupported: true,
-    list: (f) => piListSessions(f),
+    list: piListSessions,
     extract: (s, warnings) => piExtractDialogue(s, warnings),
     search: (s, kw, warnings) => piSearch(s, kw, warnings),
     collect: (s, warnings) => collectPiTurnsAndEvents(s, warnings),

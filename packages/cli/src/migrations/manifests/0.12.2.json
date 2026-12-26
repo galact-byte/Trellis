@@ -1,0 +1,8 @@
+{
+  "version": "0.12.2",
+  "description": "改进模板替换与恢复，修复子目录会话检索、频道项目隔离和平台工作流问题。",
+  "breaking": false,
+  "recommendMigrate": false,
+  "changelog": "覆盖模板失败时尝试恢复原件；取消更新或卸载时不再提前写入清单。修复子目录会话遗漏、命令行输出、频道项目隔离与平台工作流提示。",
+  "migrations": []
+}

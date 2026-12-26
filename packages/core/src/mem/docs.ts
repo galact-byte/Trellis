@@ -78,6 +78,38 @@ export interface DocDiscovery {
  * without an initialized ancestor stay at `start`. Neighboring worktrees and
  * nested independent repositories never inherit parent project memory.
  */
+function realpathCanonical(p: string): string {
+  return process.platform === "win32"
+    ? fs.realpathSync.native(p)
+    : fs.realpathSync(p);
+}
+
+function pathWithin(child: string, parent: string): boolean {
+  const a = process.platform === "win32" ? child.toLowerCase() : child;
+  const b = process.platform === "win32" ? parent.toLowerCase() : parent;
+  const prefix = b.endsWith(path.sep) ? b : b + path.sep;
+  return a === b || a.startsWith(prefix);
+}
+
+function isRelativeInside(rel: string): boolean {
+  return (
+    rel !== ".." &&
+    !rel.startsWith("../") &&
+    !rel.startsWith("..\\") &&
+    !path.isAbsolute(rel)
+  );
+}
+
+function hasExcludedDirSegment(relativePosix: string): boolean {
+  if (!relativePosix) return false;
+  const parts = relativePosix.split("/").filter(Boolean);
+  for (const part of parts) {
+    if (EXCLUDED_DIRS.has(part)) return true;
+    if (part.startsWith(".") && part !== ".trellis") return true;
+  }
+  return false;
+}
+
 export function resolveProjectRoot(start: string): {
   root: string;
   git: boolean;
@@ -85,7 +117,7 @@ export function resolveProjectRoot(start: string): {
   const abs = path.resolve(start);
   let realStart: string;
   try {
-    realStart = fs.realpathSync(abs);
+    realStart = realpathCanonical(abs);
   } catch {
     return { root: abs, git: false };
   }
@@ -97,9 +129,8 @@ export function resolveProjectRoot(start: string): {
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 2000,
     }).trim();
-    const real = fs.realpathSync(out);
-    if (realStart === real || realStart.startsWith(real + path.sep))
-      gitRoot = real;
+    const real = realpathCanonical(out);
+    if (pathWithin(realStart, real)) gitRoot = real;
   } catch {
     // Non-Git projects still share the nearest initialized memory directory.
   }
@@ -112,7 +143,13 @@ export function resolveProjectRoot(start: string): {
     } catch {
       // No initialized project at this level.
     }
-    if (current === gitRoot) return { root: current, git: true };
+    if (
+      gitRoot !== undefined &&
+      (process.platform === "win32"
+        ? current.toLowerCase() === gitRoot.toLowerCase()
+        : current === gitRoot)
+    )
+      return { root: current, git: true };
     const marker = path.join(current, ".git");
     if (fs.existsSync(marker)) {
       // An empty .git mount is a boundary, but contains no repository.
@@ -340,7 +377,7 @@ function hasSkippedMarkdown(
 ): boolean {
   let entries: fs.Dirent[];
   try {
-    const real = fs.realpathSync(dir);
+    const real = realpathCanonical(dir);
     const relative = relPosix(state.root, real);
     if (
       relative === ".." ||
@@ -363,9 +400,10 @@ function hasSkippedMarkdown(
     const abs = path.join(dir, entry.name);
     if (entry.isSymbolicLink()) {
       try {
-        const real = fs.realpathSync(abs);
+        const real = realpathCanonical(abs);
         const rel = path.relative(state.root, real);
-        if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
+        if (!isRelativeInside(rel)) continue;
+        if (hasExcludedDirSegment(relPosix(state.root, real))) continue;
       } catch {
         continue;
       }
@@ -410,7 +448,7 @@ function walk(
   }
   let entries: fs.Dirent[];
   try {
-    const real = fs.realpathSync(dir);
+    const real = realpathCanonical(dir);
     const relative = relPosix(state.root, real);
     if (
       relative === ".." ||
@@ -443,12 +481,13 @@ function walk(
       // Only follow a symlink when its target stays inside the project.
       let real: string;
       try {
-        real = fs.realpathSync(abs);
+        real = realpathCanonical(abs);
       } catch {
         continue;
       }
       const rel = path.relative(state.root, real);
-      if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
+      if (!isRelativeInside(rel)) continue;
+      if (hasExcludedDirSegment(relPosix(state.root, real))) continue;
     }
     if (entry.isDirectory() || entry.isSymbolicLink()) {
       let stat: fs.Stats;
@@ -504,7 +543,7 @@ function expandLinks(state: ScanState): void {
       const resolved = path.resolve(path.dirname(doc.filePath), target);
       if (state.seen.has(resolved)) continue;
       const rel = path.relative(state.root, resolved);
-      if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
+      if (!isRelativeInside(rel)) continue;
       if (!fs.existsSync(resolved)) continue;
       expansions += 1;
       consider(state, resolved, "link");
@@ -535,7 +574,18 @@ export function discoverDocs(start: string): DocDiscovery {
     if (fs.existsSync(dir)) walk(state, dir, "trellis", 1, true);
   }
 
-  for (const name of fs.existsSync(root) ? fs.readdirSync(root) : []) {
+  let rootEntries: string[] = [];
+  if (fs.existsSync(root)) {
+    try {
+      rootEntries = fs.readdirSync(root);
+    } catch {
+      state.warnings.push({
+        code: "doc-unreadable",
+        message: `${root} could not be listed`,
+      });
+    }
+  }
+  for (const name of rootEntries) {
     if (!/^README.*\.md$/i.test(name)) continue;
     if (++state.entries > MAX_ENTRIES || Date.now() > state.deadline) {
       state.truncated = true;

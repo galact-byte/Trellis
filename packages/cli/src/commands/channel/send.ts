@@ -13,6 +13,7 @@ export interface SendOptions {
   stdin?: boolean;
   textFile?: string;
   scope?: string;
+  cwd?: string;
   to?: string; // CSV
   deliveryMode?: string;
 }
@@ -33,6 +34,7 @@ export async function channelSend(
 
   const event = await coreSendMessage({
     channel: channelName,
+    ...(opts.cwd ? { cwd: opts.cwd } : {}),
     by: opts.as,
     text: text as string,
     ...(scope !== undefined ? { scope } : {}),

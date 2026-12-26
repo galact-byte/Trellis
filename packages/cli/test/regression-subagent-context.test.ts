@@ -36,6 +36,27 @@ describe("regression: current-task path normalization", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it("prints one plain prompt for Kiro agentSpawn", () => {
+    setupTaskRepo();
+    writeProjectFile(".git/HEAD", "ref: refs/heads/main\n");
+    const hook = ".kiro/hooks/inject-subagent-context.py";
+    writeProjectFile(
+      hook,
+      expectTemplateContent(
+        getSharedHookScripts().find(
+          (h) => h.name === "inject-subagent-context.py",
+        )?.content,
+        hook,
+      ),
+    );
+    const output = runPython(
+      hook,
+      JSON.stringify({ agent_name: "trellis-research", cwd: tmpDir }),
+    );
+    expect(output.match(/# Research Agent Task/g)).toHaveLength(1);
+    expect(output).not.toContain("hookSpecificOutput");
+  });
+
   it("[session-current-task] Cursor preToolUse injects context for custom Task subagents", () => {
     setupTaskRepo();
     writeProjectFile(path.join(".git", "HEAD"), "ref: refs/heads/main\n");

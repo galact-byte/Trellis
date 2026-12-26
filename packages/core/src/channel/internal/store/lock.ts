@@ -12,6 +12,7 @@ import path from "node:path";
 
 const DEFAULT_RETRY_INTERVAL_MS = 25;
 const DEFAULT_MAX_WAIT_MS = 5000;
+const EMPTY_LOCK_GRACE_MS = 1000;
 
 interface AcquireOptions {
   retryIntervalMs?: number;
@@ -30,8 +31,11 @@ export async function acquireLock(
   while (true) {
     try {
       const fd = fs.openSync(lockFile, "wx");
-      fs.writeSync(fd, String(process.pid));
-      fs.closeSync(fd);
+      try {
+        fs.writeSync(fd, String(process.pid));
+      } finally {
+        fs.closeSync(fd);
+      }
       return;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
@@ -67,7 +71,8 @@ export async function withLock<T>(
   fn: () => Promise<T> | T,
   opts?: AcquireOptions,
 ): Promise<T> {
-  const key = path.resolve(lockFile);
+  const resolved = path.resolve(lockFile);
+  const key = process.platform === "win32" ? resolved.toLowerCase() : resolved;
   const previous = localTails.get(key);
   const budget = opts?.maxWaitMs ?? DEFAULT_MAX_WAIT_MS;
   const deadline = Date.now() + budget;
@@ -113,12 +118,22 @@ export async function withLock<T>(
 }
 
 async function checkAndStealStale(lockFile: string): Promise<boolean> {
-  let holderPid = 0;
+  let raw = "";
   try {
-    holderPid = Number(fs.readFileSync(lockFile, "utf-8").trim());
+    raw = fs.readFileSync(lockFile, "utf-8").trim();
   } catch {
     return false;
   }
+  if (!raw) {
+    // A freshly created lock file is briefly empty between open("wx") and write(pid).
+    try {
+      const ageMs = Date.now() - fs.statSync(lockFile).mtimeMs;
+      if (ageMs < EMPTY_LOCK_GRACE_MS) return false;
+    } catch {
+      return false;
+    }
+  }
+  const holderPid = Number(raw);
   if (!holderPid || !pidAlive(holderPid)) {
     try {
       fs.unlinkSync(lockFile);

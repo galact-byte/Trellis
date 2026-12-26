@@ -136,7 +136,7 @@ export function pushVerifiedTag(cwd, version, branch, verify = checkCI) {
   };
   ensureTip();
   if (
-    !/^\d+\.\d+\.\d+(?:-(?:beta|rc)\.\d+)?$/.test(version) ||
+    !/^\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?$/.test(version) ||
     ["core", "cli"].some(
       (pkg) =>
         JSON.parse(git("show", `${sha}:packages/${pkg}/package.json`))

@@ -56,8 +56,8 @@ jobs:
       - run: pnpm --filter @galact-byte/trellis test --maxWorkers=1
       - name: 检查依赖并生成发布包
         run: |
-          node packages/cli/scripts/release-preflight.js verify-packed-cli
           cp README.md LICENSE packages/cli/
+          node packages/cli/scripts/release-preflight.js verify-packed-cli
           mkdir release-packages
           for pkg in core cli; do
             mkdir -p "$RUNNER_TEMP/$pkg"

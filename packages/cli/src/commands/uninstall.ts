@@ -209,14 +209,14 @@ export async function uninstall(options: UninstallOptions = {}): Promise<void> {
     cwd,
     [...configuredPlatforms],
     hashes,
-    { persist: !options.dryRun },
+    { persist: false },
   );
   if (pruned.length > 0) {
     // Surface counts only — listing every poisoned entry would alarm users
     // without giving them an actionable signal.
     console.log(
       chalk.gray(
-        `   Pruned ${pruned.length} orphan manifest entries (user-owned files trellis did not write).`,
+        `   Ignoring ${pruned.length} orphan manifest entries (user-owned files trellis did not write).`,
       ),
     );
   }

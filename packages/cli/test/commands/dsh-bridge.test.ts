@@ -36,6 +36,16 @@ afterEach(() => {
   prompt.mockReset();
   fs.rmSync(root, { recursive: true, force: true });
 });
+it("continues past an incomplete shim", async () => {
+  const first = path.join(root, "incomplete", "bin");
+  fs.mkdirSync(first, { recursive: true });
+  fs.writeFileSync(path.join(first, process.platform === "win32" ? "dsh.cmd" : "dsh"), "");
+  vi.stubEnv("PATH", [first, root].join(path.delimiter));
+  prompt.mockResolvedValue({ install: false });
+  await offerDshBridge(true);
+  expect(prompt).toHaveBeenCalledOnce();
+});
+
 it("never downloads without consent", async () => {
   await offerDshBridge(false);
   expect(prompt).not.toHaveBeenCalled();

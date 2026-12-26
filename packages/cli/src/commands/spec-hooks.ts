@@ -17,10 +17,15 @@ interface Config {
 }
 
 function checkToml(text: string): void {
-  for (const python of ["python3", "python"]) {
+  const candidates =
+    process.platform === "win32"
+      ? ["py", "python", "python3"]
+      : ["python3", "python"];
+  for (const python of candidates) {
     const result = spawnSync(
       python,
       [
+        ...(python === "py" ? ["-3"] : []),
         "-I",
         "-c",
         'import sys,tomllib; tomllib.loads(sys.stdin.buffer.read().decode("utf8"))',
@@ -77,13 +82,18 @@ export function specHooks(
       example
         .slice(example.indexOf("[[hooks]]"))
         .replaceAll("/absolute/project", () => root)
+        .replaceAll("\r\n", "\n")
         .trim() +
       "\n";
-    const active = original.includes(block);
+    const crlf = block.replace(/\r?\n/g, "\r\n");
+    const registered = original.includes(crlf) ? crlf : block;
+    const active = original.includes(registered);
     if (action === "status" || active === enable) return active;
     if (!active && original.includes(`${root}/${script}`))
       throw new Error("Existing custom Kimi hook; review it before enabling.");
-    next = enable ? original + block : original.replace(block, "");
+    next = enable
+      ? original + (original.includes("\r\n") ? crlf : block)
+      : original.replace(registered, "");
     checkToml(original);
     checkToml(next);
   } else {
@@ -108,10 +118,16 @@ export function specHooks(
     if (!standard) throw new Error("Missing Cursor spec hook");
     const own = {
       ...standard,
-      command: `node .trellis/scripts/python.cjs ${script}`,
+      command: standard.command.replace(
+        /\.cursor\/hooks\/inject-spec-context\.py$/,
+        script,
+      ),
     };
     const index = entries.findIndex(
-      (e) => e.command === own.command && e.matcher === own.matcher,
+      (e) =>
+        (e.command === own.command ||
+          e.command === `node .trellis/scripts/python.cjs ${script}`) &&
+        e.matcher === own.matcher,
     );
     const shared =
       entries.some(
@@ -120,12 +136,13 @@ export function specHooks(
       fs.existsSync(path.join(cwd, ".cursor/hooks/inject-spec-context.py"));
     if (
       action === "status" ||
-      (enable && (index >= 0 || shared)) ||
+      (enable && (entries[index]?.command === own.command || shared)) ||
       (!enable && index < 0)
     )
       return index >= 0 || shared;
-    if (enable) entries.push(own);
-    else entries.splice(index, 1);
+    if (!enable) entries.splice(index, 1);
+    else if (index >= 0) entries[index].command = own.command;
+    else entries.push(own);
     config.hooks.postToolUse = entries;
     next = JSON.stringify(config, null, 2) + "\n";
   }

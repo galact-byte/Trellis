@@ -76,7 +76,7 @@ export function droidListSessions(
   for (const filePath of candidateFiles(f)) {
     const fallbackId = path.basename(filePath, ".jsonl");
     try {
-      const header = readJsonlFirst<DroidRecord>(filePath);
+      const header = readJsonlFirst<DroidRecord>(filePath, warnings);
       if (header?.type !== "session_start") continue;
       const cwd = typeof header.cwd === "string" ? header.cwd : undefined;
       if (f.cwd && !sameProject(cwd, f.cwd)) continue;
@@ -85,6 +85,7 @@ export function droidListSessions(
         filePath,
         (o) => o.type === "message" && typeof o.timestamp === "string",
         50,
+        warnings,
       );
       const created = first?.timestamp;
       const updated = fs.statSync(filePath).mtime.toISOString();

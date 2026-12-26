@@ -174,17 +174,34 @@ def _load_active_task_resolver(root: Path):
     return resolve_context_key
 
 
+def _strip_outer_quotes(token: str) -> str:
+    if len(token) >= 2 and token[0] in "\"'" and token[-1] == token[0]:
+        return token[1:-1]
+    return token
+
+
+def _is_shell_separator(token: str) -> bool:
+    if token in {"&&", "||", ";", "|", "&"}:
+        return True
+    if token.startswith((">", "<")):
+        return True
+    return len(token) >= 2 and token[0].isdigit() and token[1] in "><"
+
+
 def _extract_task_subcommands(command: str) -> list[dict[str, str]]:
     try:
-        tokens = shlex.split(command, posix=os.name != "nt")
+        lexer = shlex.shlex(command, posix=os.name != "nt", punctuation_chars=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        tokens = list(lexer)
     except ValueError:
         return []
 
     subcommands: list[dict[str, str]] = []
     for index, token in enumerate(tokens[:-1]):
-        if Path(token.strip("\"'")).name != "task.py":
+        if Path(_strip_outer_quotes(token)).name != "task.py":
             continue
-        name = tokens[index + 1]
+        name = _strip_outer_quotes(tokens[index + 1])
         if name not in SESSION_SUBCOMMANDS:
             continue
         item = {"name": name}
@@ -192,16 +209,18 @@ def _extract_task_subcommands(command: str) -> list[dict[str, str]]:
             # No task path exists yet. Match the literal argv, not just the verb.
             args: list[str] = []
             for arg in tokens[index + 2:]:
-                if arg in {"&&", "||", ";", "|", "&"}:
+                if _is_shell_separator(arg):
                     break
-                if os.name == "nt" and len(arg) >= 2 and arg[0] in "\"'" and arg[-1] == arg[0]:
-                    arg = arg[1:-1]
+                if os.name == "nt":
+                    arg = _strip_outer_quotes(arg)
                 args.append(arg)
             if not args or "--no-start" in args:
                 continue
             item["argv_sha256"] = hashlib.sha256("\0".join(args).encode("utf-8")).hexdigest()
         if name == "start" and index + 2 < len(tokens):
-            item["task_ref"] = tokens[index + 2]
+            ref_tok = tokens[index + 2]
+            if not _is_shell_separator(ref_tok):
+                item["task_ref"] = _strip_outer_quotes(ref_tok) if os.name == "nt" else ref_tok
         subcommands.append(item)
     return subcommands
 
@@ -266,10 +285,19 @@ def _write_ticket(
         "created_at_epoch": now,
         "expires_at_epoch": now + TICKET_TTL_SECONDS,
     }
-    ticket_path.write_text(
-        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    import tempfile
+    raw_json = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    fd, tmp_name = tempfile.mkstemp(dir=ticket_dir, prefix=".ticket-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(raw_json)
+        os.replace(tmp_name, ticket_path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def _read_input() -> dict:
@@ -278,18 +306,26 @@ def _read_input() -> dict:
     import threading
     result = queue.Queue(maxsize=1)
 
+    def _parse(buf: bytearray) -> dict | None:
+        if not buf:
+            return None
+        try:
+            parsed = json.loads(buf.decode("utf-8-sig", errors="replace"))
+        except json.JSONDecodeError:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
     def read() -> None:
         try:
             data = bytearray()
             while chunk := os.read(sys.stdin.fileno(), 65536):
                 data.extend(chunk)
                 if chunk.rstrip().endswith(b'}'):
-                    try:
-                        result.put(json.loads(data))
+                    parsed = _parse(data)
+                    if parsed is not None:
+                        result.put(parsed)
                         return
-                    except json.JSONDecodeError:
-                        continue
-            result.put({})
+            result.put(_parse(data) or {})
         except (OSError, ValueError):
             result.put({})
 

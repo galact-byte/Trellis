@@ -215,6 +215,28 @@ describe("omp templates", () => {
             ),
           ),
         ).toContain(`selected:${name}`);
+        if (name === "pinned") {
+          fs.appendFileSync(
+            path.join(dir, "config.yaml"),
+            "dispatch_mode: inline\n",
+          );
+          fs.appendFileSync(
+            path.join(dir, "workflows", "pinned.md"),
+            "[workflow-state:in_progress-inline]\nINLINE_SELECTED\n[/workflow-state:in_progress-inline]\n",
+          );
+          const inline = captureOmpHandlers().get("before_agent_start");
+          expect(
+            JSON.stringify(
+              await inline?.(
+                {},
+                {
+                  cwd: root,
+                  sessionManager: { getSessionId: () => sessionId },
+                },
+              ),
+            ),
+          ).toContain("INLINE_SELECTED");
+        }
       }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });

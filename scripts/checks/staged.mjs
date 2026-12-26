@@ -138,7 +138,7 @@ function main() {
   if (active.length) {
     const env = cleanEnv();
     const run = (...args) => pnpm(args, env);
-    if (
+    const dirtyWorktree =
       git(
         "diff",
         "--name-only",
@@ -148,9 +148,20 @@ function main() {
         "pnpm-lock.yaml",
         "pnpm-workspace.yaml",
         "marketplace",
+        "scripts",
+        "pyrightconfig.json",
         ".trellis/scripts",
-      )
-    ) {
+      ) ||
+      git(
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "--",
+        "packages",
+        "scripts",
+        ".trellis/scripts",
+      );
+    if (dirtyWorktree) {
       console.warn("工作树与暂存区不同，关联测试转入独立提交快照");
       task.full = true;
     } else {

@@ -68,9 +68,6 @@ node .trellis/scripts/python.cjs ./.trellis/scripts/task.py set-scope <name> <sc
 # Hierarchy (parent/child)
 node .trellis/scripts/python.cjs ./.trellis/scripts/task.py add-subtask <parent> <child>
 node .trellis/scripts/python.cjs ./.trellis/scripts/task.py remove-subtask <parent> <child>
-
-# PR creation
-node .trellis/scripts/python.cjs ./.trellis/scripts/task.py create-pr [name] [--dry-run]
 ```
 
 > Run `node .trellis/scripts/python.cjs ./.trellis/scripts/task.py --help` to see the authoritative, up-to-date list.
@@ -723,4 +720,4 @@ Supported events: `after_create / after_start / after_finish / after_archive`. N
 For the workflow state machine's runtime contract, the locations of all status writers, pseudo-statuses (`no_task` / `stale_<source_type>`), the hook reachability matrix, and other deep details, see:
 
 - `.trellis/spec/cli/backend/workflow-state-contract.md` — runtime contract + writer table + test invariants
-- `.trellis/scripts/inject-workflow-state.py` — actual parser (reads workflow.md only, no embedded text)
+- `packages/cli/src/templates/shared-hooks/inject-workflow-state.py` — shared Python parser for workflow state blocks

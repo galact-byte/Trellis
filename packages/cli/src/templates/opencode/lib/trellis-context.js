@@ -6,14 +6,18 @@
  */
 
 import { existsSync, readFileSync, appendFileSync, readdirSync, realpathSync, statSync } from "fs"
-import { isAbsolute, join, relative, sep } from "path"
+import { isAbsolute, join, relative, resolve, sep } from "path"
 import { platform } from "os"
-import { execSync } from "child_process"
+import { execFileSync } from "child_process"
 import { createHash } from "crypto"
 import { Buffer, isUtf8 } from "buffer"
 import process from "process"
+import console from "node:console"
 
-const PYTHON_CMD = platform() === "win32" ? "python" : "python3"
+export function pythonCommand(directory, args) {
+  const wrapper = join(directory, ".trellis", "scripts", "python.cjs")
+  return existsSync(wrapper) ? ["node", [wrapper, ...args]] : [platform() === "win32" ? "python" : "python3", args]
+}
 // Debug logging
 const DEBUG_LOG = "/tmp/trellis-plugin-debug.log"
 
@@ -236,9 +240,30 @@ function budgetedBlock(budget, header, plainPath, content, reason, sizeForIndex)
   return block
 }
 
-/** Read raw file bytes, return null if file doesn't exist. */
+function resolveContainedPath(basePath, candidatePath) {
+  if (typeof candidatePath !== "string" || !candidatePath || isAbsolute(candidatePath)) {
+    return null
+  }
+  const fullPath = resolve(basePath, candidatePath)
+  let realBase
+  let realTarget
+  try {
+    realBase = process.platform === "win32" ? realpathSync.native(basePath) : realpathSync(basePath)
+    realTarget = process.platform === "win32" ? realpathSync.native(fullPath) : realpathSync(fullPath)
+  } catch {
+    return null
+  }
+  const rel = relative(realBase, realTarget)
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    return null
+  }
+  return realTarget
+}
+
+/** Read raw file bytes inside basePath, return null if missing or escaping. */
 function readFileBytes(basePath, filePath) {
-  const fullPath = isAbsolute(filePath) ? filePath : join(basePath, filePath)
+  const fullPath = resolveContainedPath(basePath, filePath)
+  if (!fullPath) return null
   try {
     if (!statSync(fullPath).isFile()) return null
   } catch {
@@ -276,7 +301,8 @@ function materializeFile(basePath, filePath, reason, limits, budget) {
  */
 function materializeDirectory(basePath, dirPath, reason, limits, budget, maxFiles = 20) {
   const blocks = []
-  const fullPath = isAbsolute(dirPath) ? dirPath : join(basePath, dirPath)
+  const fullPath = resolveContainedPath(basePath, dirPath)
+  if (!fullPath) return blocks
 
   let files
   try {
@@ -523,11 +549,12 @@ export class TrellisContext {
 
   runScript(scriptPath, cwd = null, contextKey = null) {
     try {
-      const result = execSync(`${PYTHON_CMD} "${scriptPath}"`, {
+      const result = execFileSync(...pythonCommand(this.directory, [scriptPath]), {
         cwd: cwd || this.directory,
         timeout: 10000,
         encoding: "utf-8",
         stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
         env: {
           ...process.env,
           ...(contextKey ? { TRELLIS_CONTEXT_ID: contextKey } : {}),
@@ -624,4 +651,101 @@ export {
   materializeFile,
   materializeDirectory,
   materializeArtifact,
+}
+
+// Per-task workflow selection (mirrors the Python resolver in
+// .trellis/scripts/common/workflow_selection.py). Ids are restricted to
+// [A-Za-z0-9_-]+ so a task.json value can never traverse outside
+// .trellis/workflows/.
+const WORKFLOW_ID_RE = /^[A-Za-z0-9_-]+$/
+
+// Map a workflow id to its .trellis/workflows/<id>.md file if valid and
+// present, else "". Shared by every resolution layer. Never throws.
+function libraryVariant(directory, workflowId) {
+  if (!workflowId || !WORKFLOW_ID_RE.test(workflowId)) return ""
+  const variantPath = join(directory, ".trellis", "workflows", `${workflowId}.md`)
+  try {
+    if (statSync(variantPath).isFile()) return variantPath
+  } catch {
+    // ENOENT etc. — missing variant file.
+  }
+  return ""
+}
+
+// Personal override id from the gitignored .developer file (`workflow=<id>`
+// line). "" when absent/unreadable. Never throws.
+function developerWorkflowId(directory) {
+  try {
+    const text = readFileSync(join(directory, ".trellis", ".developer"), "utf-8")
+    for (const line of text.split(/\r?\n/)) {
+      if (line.startsWith("workflow=")) return line.slice("workflow=".length).trim()
+    }
+  } catch {
+    // No .developer / unreadable — no personal override.
+  }
+  return ""
+}
+
+// Team-shared default id from config.yaml's top-level `default_workflow:` key.
+// Commented lines (starting with '#') are naturally excluded by the anchor.
+// "" when unset/unreadable. Never throws.
+const DEFAULT_WORKFLOW_RE = /^default_workflow:\s*(['"]?)([A-Za-z0-9_-]+)\1\s*(?:#.*)?$/m
+function configDefaultWorkflowId(directory) {
+  try {
+    const text = readFileSync(join(directory, ".trellis", "config.yaml"), "utf-8")
+    const m = text.match(DEFAULT_WORKFLOW_RE)
+    if (m) return m[2]
+  } catch {
+    // No config.yaml / unreadable — no team default.
+  }
+  return ""
+}
+
+/**
+ * Resolve which workflow markdown file feeds this turn's breadcrumbs.
+ *
+ * Precedence (identical across all Trellis consumers), highest to lowest —
+ * each layer resolves an id to .trellis/workflows/<id>.md and falls through
+ * when unset, invalid, or naming a missing file:
+ *   1. Per-task pin  — active task's task.json "workflow" (session-bound; a
+ *      bad id / missing file warns once on stderr, then falls through).
+ *   2. Personal      — .developer `workflow=<id>` (gitignored, per-developer).
+ *   3. Team default  — config.yaml `default_workflow` (git-tracked, shared).
+ *   4. Global        — .trellis/workflow.md.
+ * With neither a pin nor the personal/team keys set, this is the global path.
+ * Never throws.
+ */
+export function resolveWorkflowMd(ctx, directory, platformInput) {
+  const globalPath = join(directory, ".trellis", "workflow.md")
+
+  // 1. Per-task pin (session-bound explicit choice).
+  let workflowId = ""
+  try {
+    const active = ctx.getActiveTask(platformInput)
+    if (active.taskPath && !active.stale) {
+      const taskDir = ctx.resolveTaskDir(active.taskPath)
+      if (taskDir) {
+        const data = JSON.parse(readFileSync(join(taskDir, "task.json"), "utf-8"))
+        if (data && typeof data.workflow === "string") workflowId = data.workflow
+      }
+    }
+  } catch {
+    // No active task / unreadable task.json — not a selection.
+    workflowId = ""
+  }
+  if (workflowId) {
+    const pinned = libraryVariant(directory, workflowId)
+    if (pinned) return pinned
+    console.error(
+      `Warning: active task selects workflow ${JSON.stringify(workflowId)} but .trellis/workflows/ has no matching file; using default workflow resolution`,
+    )
+  }
+
+  // 2. Personal override, then 3. team default — silent on miss (defaults,
+  // not an explicit per-task choice). 4. Global fallback.
+  const personal = libraryVariant(directory, developerWorkflowId(directory))
+  if (personal) return personal
+  const team = libraryVariant(directory, configDefaultWorkflowId(directory))
+  if (team) return team
+  return globalPath
 }

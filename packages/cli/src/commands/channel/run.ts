@@ -18,7 +18,11 @@ import { createChannel } from "./create.js";
 import { channelRm } from "./rm.js";
 import { channelSend } from "./send.js";
 import { channelSpawn } from "./spawn.js";
-import { channelDir, eventsPath } from "./store/paths.js";
+import {
+  channelDir,
+  eventsPath,
+  resolveChannelProjectForCreate,
+} from "./store/paths.js";
 import type { ChannelEvent } from "./store/events.js";
 import { watchEvents } from "./store/watch.js";
 
@@ -43,6 +47,7 @@ export async function channelRun(opts: RunOptions): Promise<void> {
   const name = opts.name ?? `run-${crypto.randomBytes(4).toString("hex")}`;
   const timeoutMs = opts.timeoutMs ?? 5 * 60 * 1000;
 
+  const { project } = resolveChannelProjectForCreate(name, { cwd: opts.cwd });
   await createChannel(name, {
     by: "main",
     cwd: opts.cwd,
@@ -54,6 +59,8 @@ export async function channelRun(opts: RunOptions): Promise<void> {
   let succeeded = false;
   try {
     const spawned = await channelSpawn(name, {
+      scope: "project",
+      channelCwd: opts.cwd,
       agent: opts.agent,
       provider: opts.provider,
       as: opts.as,
@@ -67,24 +74,26 @@ export async function channelRun(opts: RunOptions): Promise<void> {
 
     await channelSend(name, {
       as: "main",
+      scope: "project",
+      cwd: opts.cwd,
       to: workerName,
       text: opts.message,
       textFile: opts.textFile,
       stdin: opts.stdin,
     });
 
-    await waitForDone(name, workerName, timeoutMs);
-    await printFinalMessage(name, workerName);
+    await waitForDone(name, workerName, timeoutMs, project);
+    await printFinalMessage(name, workerName, project);
     succeeded = true;
   } finally {
     if (succeeded) {
       // Clean removal — the channel served its purpose.
-      await channelRm(name, { force: true });
+      await channelRm(name, { force: true, project });
     } else {
       // Failure path: keep the channel so the user can inspect events.jsonl,
       // logs, pid state etc. The ephemeral flag remains, so a later
       // `channel prune --ephemeral` will still clean it.
-      const dir = channelDir(name);
+      const dir = channelDir(name, project);
       process.stderr.write(
         `channel kept for inspection: ${dir}\n` +
           `(ephemeral — will be removed by \`channel prune --ephemeral\`)\n`,
@@ -102,6 +111,7 @@ async function waitForDone(
   channelName: string,
   workerName: string,
   timeoutMs: number,
+  project: string,
 ): Promise<void> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeoutMs);
@@ -109,12 +119,14 @@ async function waitForDone(
     for await (const ev of watchEvents(
       channelName,
       {
-        self: "main",
-        from: [workerName],
+        kind: ["done", "error", "killed"],
+        from: [workerName, `supervisor:${workerName}`, "cli:kill"],
       },
-      { signal: abort.signal },
+      // The ephemeral channel is new; a fast worker may already have exited.
+      { signal: abort.signal, fromStart: true, project },
     )) {
-      if (ev.kind === "done") return;
+      if (ev.by === "cli:kill" && ev.worker !== workerName) continue;
+      if (ev.kind === "done" && ev.by === workerName) return;
       if (ev.kind === "error") {
         const msg = (ev as { message?: string }).message ?? "(no message)";
         throw new Error(`worker ${workerName} reported error: ${msg}`);
@@ -137,8 +149,9 @@ async function waitForDone(
 async function printFinalMessage(
   channelName: string,
   workerName: string,
+  project: string,
 ): Promise<void> {
-  const file = eventsPath(channelName);
+  const file = eventsPath(channelName, project);
   if (!fs.existsSync(file)) return;
   const lines = fs
     .readFileSync(file, "utf-8")

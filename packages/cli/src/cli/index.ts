@@ -43,7 +43,11 @@ function checkForUpdates(cwd: string): void {
 
 // Check for updates at CLI startup (only if .trellis exists)
 const cwd = process.cwd();
-if (fs.existsSync(path.join(cwd, DIR_NAMES.WORKFLOW))) {
+if (
+  !["mem", "-v", "--version"].includes(process.argv[2] ?? "") &&
+  !process.argv.includes("--json") &&
+  fs.existsSync(path.join(cwd, DIR_NAMES.WORKFLOW))
+) {
   checkForUpdates(cwd);
 }
 
@@ -462,9 +466,22 @@ program
     "Manage optional spec hooks: grok (shared with Cursor) or kimi (user config); enable, disable, status",
   )
   .action(async (platform: string, action: string) => {
-    const { specHooks } = await import("../commands/spec-hooks.js");
-    const registered = specHooks(platform, action);
-    console.log(`${platform}: ${registered ? "registered" : "not registered"}`);
+    try {
+      const { specHooks } = await import("../commands/spec-hooks.js");
+      const registered = specHooks(platform, action);
+      console.log(
+        `${platform}: ${registered ? "registered" : "not registered"}`,
+      );
+    } catch (error) {
+      console.error(
+        chalk.red("Error:"),
+        error instanceof Error ? error.message : error,
+      );
+      if (process.env.DEBUG || process.env.TRELLIS_DEBUG) {
+        console.error(error instanceof Error ? error.stack : error);
+      }
+      process.exit(1);
+    }
   });
 
 program

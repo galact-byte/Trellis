@@ -2,7 +2,7 @@ import {
   createBootstrapTask,
   createJoinerOnboardingTask,
 } from "./init-tasks.js";
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
@@ -483,9 +483,12 @@ async function handleReinit(
 
     try {
       const scriptPath = path.join(cwd, PATHS.SCRIPTS, "init_developer.py");
-      execSync(`${pythonCmd} "${scriptPath}" "${devName}"`, {
+      const [pyExe, ...pyArgs] = pythonCmd.trim().split(/\s+/);
+      if (!pyExe) throw new Error("Missing Python command");
+      execFileSync(pyExe, [...pyArgs, scriptPath, devName], {
         cwd,
         stdio: "pipe",
+        windowsHide: true,
       });
       console.log(chalk.green(`✓ Developer "${devName}" initialized`));
     } catch {
@@ -782,7 +785,15 @@ export async function init(options: InitOptions): Promise<void> {
     (!fs.existsSync(tasksDirEarly) ||
       fs.readdirSync(tasksDirEarly).length === 0) &&
     (hadProjectContentAtStart || !hasHashesFile(cwd));
-  const hasTemplateRequest = !!options.template || !!options.registry;
+  const hasTemplateRequest = [
+    options.template,
+    options.registry,
+    options.workflow,
+    options.workflowSource,
+    options.workspaceMode,
+    options.workspaceName,
+    options.workspaceRoot,
+  ].some(Boolean);
   const isLocal = (id: string): boolean =>
     !options.registry && /^(market|local):/.test(id);
   const localChoices = (): { name: string; value: string }[] => {
@@ -1680,9 +1691,12 @@ export async function init(options: InitOptions): Promise<void> {
   if (developerName) {
     try {
       const scriptPath = path.join(cwd, PATHS.SCRIPTS, "init_developer.py");
-      execSync(`${pythonCmd} "${scriptPath}" "${developerName}"`, {
+      const [pyExe, ...pyArgs] = pythonCmd.trim().split(/\s+/);
+      if (!pyExe) throw new Error("Missing Python command");
+      execFileSync(pyExe, [...pyArgs, scriptPath, developerName], {
         cwd,
         stdio: "pipe", // Silent
+        windowsHide: true,
       });
     } catch {
       // Silent failure - user can run init_developer.py manually

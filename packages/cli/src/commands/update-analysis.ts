@@ -87,14 +87,18 @@ function isSafeUntrackedCopilotInstructionsMerge(
     return false;
   }
 
-  return (
-    mergeManagedBlockContent(
-      existingContent,
-      getCopilotInstructions(),
-      COPILOT_INSTRUCTIONS_BLOCK_START,
-      COPILOT_INSTRUCTIONS_BLOCK_END,
-    ) === newContent
-  );
+  try {
+    return (
+      mergeManagedBlockContent(
+        existingContent,
+        getCopilotInstructions(),
+        COPILOT_INSTRUCTIONS_BLOCK_START,
+        COPILOT_INSTRUCTIONS_BLOCK_END,
+      ) === newContent
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**

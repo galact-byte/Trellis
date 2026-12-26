@@ -92,14 +92,13 @@ function launch(env) {
   const stdio = ["ignore", fd, fd];
   try {
     if (process.platform === "win32") {
+      const hiddenHelper = path.join(
+        path.dirname(fileURLToPath(import.meta.url)),
+        "hidden-console.py",
+      );
       const result = spawnSync(
         "python",
-        [
-          "scripts/checks/hidden-console.py",
-          "detach",
-          process.execPath,
-          ...args,
-        ],
+        [hiddenHelper, "detach", process.execPath, ...args],
         { env, stdio, windowsHide: true },
       );
       if (result.status !== 0)
@@ -114,7 +113,15 @@ function launch(env) {
 function acquire() {
   const owner = read(lock);
   if (owner && alive(owner.pid)) return false;
-  if (owner) fs.unlinkSync(lock);
+  if (owner) {
+    const stale = `${lock}.stale.${process.pid}.${Date.now()}`;
+    try {
+      fs.renameSync(lock, stale);
+      fs.unlinkSync(stale);
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+    }
+  }
   const tmp = `${lock}.${process.pid}`;
   save(tmp, { pid: process.pid });
   try {

@@ -153,14 +153,31 @@ function recoverFactsLock(lock: string, host: string): boolean {
 // Only the CLI writer waits. Never infer ownership from the lock's age.
 function acquireFactsLock(lock: string): string {
   const host = Buffer.from(hostname()).toString("hex");
-  const owner = join(lock, `${host}.${process.pid}.${randomUUID()}`);
+  const marker = `${host}.${process.pid}.${randomUUID()}`;
+  const staging = fs.mkdtempSync(`${lock}.prepare-`);
   const deadline = performance.now() + 1000;
-  for (;;) {
-    try {
-      fs.mkdirSync(lock);
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  let transientRetries = 0;
+  try {
+    // Publish a nonempty directory so contenders always see the owner.
+    fs.mkdirSync(join(staging, marker));
+    for (;;) {
+      if (!fs.lstatSync(lock, { throwIfNoEntry: false })) {
+        try {
+          fs.renameSync(staging, lock);
+          return join(lock, marker);
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code ?? "";
+          if (
+            !fs.lstatSync(lock, { throwIfNoEntry: false }) &&
+            !["EEXIST", "ENOTEMPTY"].includes(code)
+          ) {
+            // Windows may report a collision after the other writer has released the lock.
+            if (!["EPERM", "EACCES"].includes(code) || transientRetries >= 3)
+              throw error;
+            transientRetries++;
+          }
+        }
+      }
       if (performance.now() >= deadline)
         throw new Error(
           "Project facts busy; retry or check for an abandoned .trellis/.memory/write.lock",
@@ -168,12 +185,8 @@ function acquireFactsLock(lock: string): string {
       if (!recoverFactsLock(lock, host))
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
-  }
-  try {
-    fs.mkdirSync(owner);
-    return owner;
   } catch (error) {
-    fs.rmdirSync(lock);
+    fs.rmSync(staging, { recursive: true, force: true });
     throw error;
   }
 }
@@ -196,11 +209,15 @@ export function projectFacts(root: string, args: readonly string[]): string {
     const state = load(file);
     return args[0] === "list" ? JSON.stringify(state, null, 2) : context(state);
   }
+  // Validate first-use commands without creating state. Recheck under the lock.
+  if (!stat) change(load(file), args);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const lock = join(dir, "write.lock");
   const owner = acquireFactsLock(lock);
   const pending = join(owner, "pending");
   try {
+    const state = load(file);
+    const changed = change(state, args);
     const ignore = join(dir, ".gitignore");
     if (!fs.lstatSync(ignore, { throwIfNoEntry: false }))
       fs.writeFileSync(ignore, "*\n", { flag: "wx" });
@@ -209,8 +226,7 @@ export function projectFacts(root: string, args: readonly string[]): string {
       fs.readFileSync(ignore, "utf8").trim() !== "*"
     )
       throw new Error("Missing project facts ignore rule");
-    const state = load(file);
-    if (change(state, args)) {
+    if (changed) {
       state.revision++;
       fs.writeFileSync(pending, JSON.stringify(state) + "\n", {
         flag: "wx",
@@ -221,7 +237,9 @@ export function projectFacts(root: string, args: readonly string[]): string {
     return `Revision ${state.revision}`;
   } finally {
     fs.rmSync(pending, { force: true });
-    fs.rmdirSync(owner);
-    fs.rmdirSync(lock);
+    const released = `${lock}.released-${randomUUID()}`;
+    fs.renameSync(lock, released);
+    fs.rmdirSync(join(released, owner.slice(lock.length + 1)));
+    fs.rmdirSync(released);
   }
 }

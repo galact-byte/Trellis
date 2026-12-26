@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { FILE_NAMES, PATHS } from "../constants/paths.js";
+import { writeFileAtomic } from "../utils/atomic-write.js";
 import { emptyTaskJson, type TaskJson } from "../utils/task-json.js";
 import {
   sanitizePkgName,
@@ -49,12 +50,11 @@ function writeTaskSkeleton(
 
   try {
     fs.mkdirSync(taskDir, { recursive: true });
-    fs.writeFileSync(
+    writeFileAtomic(
       path.join(taskDir, FILE_NAMES.TASK_JSON),
       JSON.stringify(taskJson, null, 2),
-      "utf-8",
     );
-    fs.writeFileSync(path.join(taskDir, FILE_NAMES.PRD), prdContent, "utf-8");
+    writeFileAtomic(path.join(taskDir, FILE_NAMES.PRD), prdContent);
     return true;
   } catch {
     return false;

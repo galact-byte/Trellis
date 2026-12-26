@@ -22,12 +22,7 @@ import {
 } from "../dialogue.js";
 import { inRangeOverlap, sameProject } from "../filter.js";
 import { readJsonl, readJsonlFirst } from "../internal/jsonl.js";
-import {
-  PI_AGENT_DIR,
-  piProjectDirFromCwd,
-  piSessionRoots,
-  walkDir,
-} from "../internal/paths.js";
+import { piSessionRoots, walkDir } from "../internal/paths.js";
 import { parseTaskPyCommandsAll } from "../phase.js";
 import { searchInDialogue } from "../search.js";
 import type {
@@ -85,10 +80,10 @@ interface PiBuilt {
 
 // ---------- list ----------
 
-export function piListSessions(f: MemFilter): MemSessionInfo[] {
+export function piListSessions(f: MemFilter, warnings?: MemWarning[]): MemSessionInfo[] {
   const out: MemSessionInfo[] = [];
   for (const filePath of candidateFiles(f)) {
-    const header = readJsonlFirst<PiEntry>(filePath);
+    const header = readJsonlFirst<PiEntry>(filePath, warnings);
     if (header?.type !== "session") continue;
 
     const id = typeof header.id === "string" ? header.id : idFromFile(filePath);
@@ -112,7 +107,7 @@ export function piListSessions(f: MemFilter): MemSessionInfo[] {
         timestampMs(entry.message?.timestamp) ?? timestampMs(entry.timestamp);
       if (activityMs !== undefined)
         lastActivityMs = Math.max(lastActivityMs ?? 0, activityMs);
-    });
+    }, warnings);
 
     let updated: string | undefined;
     try {
@@ -144,7 +139,6 @@ export function piListSessions(f: MemFilter): MemSessionInfo[] {
 }
 
 function candidateFiles(f: MemFilter): string[] {
-  const defaultRoot = path.join(PI_AGENT_DIR, "sessions");
   const seen = new Set<string>();
   const out: string[] = [];
 
@@ -160,17 +154,8 @@ function candidateFiles(f: MemFilter): string[] {
   };
 
   for (const root of piSessionRoots(f.cwd)) {
-    if (f.cwd && path.resolve(root) === path.resolve(defaultRoot)) {
-      // Fast path: the project dir derived from the cwd. The encoding is
-      // ambiguous when the cwd is (or contains) a symlink — `/tmp` vs
-      // `/private/tmp` produce different names — so fall back to scanning the
-      // whole store; `piListSessions` then scopes by `sameProject`.
-      const derived = piProjectDirFromCwd(f.cwd);
-      if (fs.existsSync(derived)) pushJsonlFiles(derived);
-      else pushJsonlFiles(root);
-    } else {
-      pushJsonlFiles(root);
-    }
+    // Descendants and aliases have separate directories. Scope by header cwd.
+    pushJsonlFiles(root);
   }
   return out;
 }
@@ -182,7 +167,7 @@ function idFromFile(filePath: string): string {
 }
 
 function timestampMs(value: unknown): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "number" && Math.abs(value) <= 8.64e15) return value;
   if (typeof value !== "string") return undefined;
   const ms = new Date(value).getTime();
   return Number.isNaN(ms) ? undefined : ms;

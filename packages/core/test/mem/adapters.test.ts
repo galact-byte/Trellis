@@ -209,6 +209,13 @@ describe("claudeListSessions / claudeExtractDialogue", () => {
     expect(claudeListSessions(mkFilter())).toEqual([]);
   });
 
+  it("includes Claude subdirectories when the exact project exists", () => {
+    writeJsonl(nodePath.join(projectDir, "base.jsonl"), [{ cwd: projectCwd }]);
+    writeJsonl(nodePath.join(`${projectDir}-sub`, "child.jsonl"), [{ cwd: `${projectCwd}/sub` }]);
+    expect(claudeListSessions(mkFilter({ cwd: projectCwd })).map((s) => s.id).sort())
+      .toEqual(["base", "child"]);
+  });
+
   it("lists a session and reads cwd/timestamp from the first event when index is missing", () => {
     writeJsonl(sessionFile, [
       {
@@ -1133,6 +1140,33 @@ describe("piListSessions / piExtractDialogue", () => {
     rimraf(nodePath.join(fakeHome, ".pi"));
     rimraf(nodePath.join(fakeHome, ".pi-custom-sessions"));
     rimraf(nodePath.join(fakeHome, "pi-project-settings"));
+  });
+
+  it("includes nested projects alongside an exact match", () => {
+    for (const cwd of [projectCwd, `${projectCwd}/sub`, `${projectCwd}-other`]) {
+      writeJsonl(nodePath.join(piProjectDir(cwd), "test.jsonl"), [
+        { type: "session", id: cwd, cwd },
+      ]);
+    }
+    expect(piListSessions(mkFilter({ cwd: projectCwd })).map((s) => s.cwd).sort())
+      .toEqual([projectCwd, `${projectCwd}/sub`]);
+  });
+
+  it("reports malformed Pi activity through the platform list", () => {
+    writeJsonl(sessionFile, [{ type: "session", id: sessionId, cwd: projectCwd }]);
+    nodeFs.appendFileSync(sessionFile, "\n{invalid\n");
+    const warnings: { code: string; message: string }[] = [];
+    expect(MEM_PLATFORMS.pi.list(mkFilter(), warnings)).toHaveLength(1);
+    expect(warnings.map((item) => item.code)).toEqual(["session-history-incomplete"]);
+  });
+
+  it("ignores out-of-range activity and uses the event time", () => {
+    const timestamp = "2026-06-18T10:00:01.000Z";
+    writeJsonl(sessionFile, [
+      { type: "session", id: sessionId, cwd: projectCwd },
+      { type: "message", timestamp, message: { role: "user", timestamp: 1e20 } },
+    ]);
+    expect(piListSessions(mkFilter())[0]?.updated).toBe(timestamp);
   });
 
   it("returns no sessions when the Pi sessions root doesn't exist", () => {

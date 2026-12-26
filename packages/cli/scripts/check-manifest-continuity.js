@@ -24,7 +24,7 @@
  *   The beta.10 incident (manifest deleted from repo AFTER being published
  *   to npm) motivated this gate — see .trellis/spec/cli/backend/migrations.md.
  */
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,11 +67,28 @@ function readLocalManifestVersions() {
 
 function fetchNpmVersions() {
   try {
-    const output = execSync(`npm view ${PACKAGE_NAME} versions --json`, {
-      encoding: "utf-8",
-      stdio: ["pipe", "pipe", "pipe"],
-      timeout: 15_000,
-    });
+    const args = ["view", PACKAGE_NAME, "versions", "--json"];
+    const npmCli = path.join(
+      path.dirname(process.execPath),
+      "node_modules",
+      "npm",
+      "bin",
+      "npm-cli.js",
+    );
+    const output = fs.existsSync(npmCli)
+      ? execFileSync(process.execPath, [npmCli, ...args], {
+          encoding: "utf-8",
+          stdio: ["pipe", "pipe", "pipe"],
+          timeout: 15_000,
+          windowsHide: true,
+        })
+      : execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", args, {
+          encoding: "utf-8",
+          stdio: ["pipe", "pipe", "pipe"],
+          timeout: 15_000,
+          shell: process.platform === "win32",
+          windowsHide: true,
+        });
     const parsed = JSON.parse(output);
     // `npm view` returns a string for single version and array otherwise.
     return Array.isArray(parsed) ? parsed : [parsed];

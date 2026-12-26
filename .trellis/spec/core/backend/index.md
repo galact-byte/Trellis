@@ -46,9 +46,9 @@ independent of CLI rendering and process-control concerns.
 Run the package-scoped checks that match the change:
 
 ```bash
-pnpm --filter @mindfoldhq/trellis-core lint
-pnpm --filter @mindfoldhq/trellis-core typecheck
-pnpm --filter @mindfoldhq/trellis-core test
+pnpm --filter @galact-byte/trellis-core lint
+pnpm --filter @galact-byte/trellis-core typecheck
+pnpm --filter @galact-byte/trellis-core test
 ```
 
 For changes that affect CLI imports or release packaging, also run the root

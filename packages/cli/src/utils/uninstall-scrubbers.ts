@@ -12,6 +12,7 @@
  * does not matter — we just look for the manifest-relative file path.
  */
 
+import { findManagedBlockBounds } from "../commands/managed-blocks.js";
 import { getConfigTemplate as getCodexConfigTemplate } from "../templates/codex/index.js";
 
 export interface ScrubResult {
@@ -39,6 +40,14 @@ function commandMatchesDeletedPath(
 ): boolean {
   const trimmed = command.trim();
   if (trimmed.length === 0) return false;
+
+  // Copilot dispatch adds two arguments. Match the generated command, not
+  // arbitrary user commands that mention the same script and arguments.
+  const dispatch =
+    /^node \.trellis\/scripts\/python\.cjs (\.github\/copilot\/hooks\/inject-subagent-context\.py) copilot (?:check|submit)$/.exec(
+      trimmed,
+    );
+  if (dispatch) return deletedPaths.includes(dispatch[1]);
 
   const tokens = trimmed.split(/\s+/);
   const lastToken = tokens[tokens.length - 1].replace(/^["']|["']$/g, "");
@@ -453,18 +462,12 @@ export function scrubManagedMarkdownBlock(
   startMarker: string,
   endMarker: string,
 ): ScrubResult {
-  const start = content.indexOf(startMarker);
-  if (start === -1) {
+  const bounds = findManagedBlockBounds(content, startMarker, endMarker);
+  if (!bounds) {
     return { content, fullyEmpty: false };
   }
 
-  const end = content.indexOf(endMarker, start);
-  if (end === -1) {
-    return { content, fullyEmpty: false };
-  }
-
-  const blockEnd = end + endMarker.length;
-  const result = (content.slice(0, start) + content.slice(blockEnd))
+  const result = (content.slice(0, bounds.start) + content.slice(bounds.end))
     .replace(/\n{3,}/g, "\n\n")
     .trimEnd();
   const normalized = result.length > 0 ? `${result}\n` : "";

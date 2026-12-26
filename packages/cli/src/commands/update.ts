@@ -175,6 +175,7 @@ function duplicatePiSkills(
   templates: Map<string, string>,
   skips: string[],
   backup?: string,
+  plannedWrites?: ReadonlySet<string>,
 ): Map<string, string[]> {
   const files = new Map<string, string[]>();
   for (const [name, fingerprint] of legacyPiSkills) {
@@ -203,7 +204,11 @@ function duplicatePiSkills(
     const ready =
       !skipped &&
       expected.includes(`${dst}/SKILL.md`) &&
-      expected.every((key) => matchesPiTemplate(cwd, key, templates));
+      expected.every(
+        (key) =>
+          (plannedWrites?.has(key) ?? false) ||
+          matchesPiTemplate(cwd, key, templates),
+      );
     const entries: string[] = [];
     function walk(dir: string): boolean {
       return fs
@@ -1935,6 +1940,7 @@ export async function update(options: UpdateOptions): Promise<void> {
 
   // Load template hashes for modification detection
   let hashes = loadHashes(cwd);
+  let needsManifestPrune = false;
   const zcodeConfigured = getConfiguredPlatforms(cwd).has("zcode");
   const isFirstHashTracking = Object.keys(hashes).length === 0;
 
@@ -1978,15 +1984,16 @@ export async function update(options: UpdateOptions): Promise<void> {
       cwd,
       [...configuredPlatforms],
       hashes,
-      { persist: !options.dryRun },
+      { persist: false },
     );
     if (prune.pruned.length > 0) {
       console.log(
         chalk.gray(
-          `   Pruned ${prune.pruned.length} orphan manifest entries from .template-hashes.json`,
+          `   Ignoring ${prune.pruned.length} orphan manifest entries in .template-hashes.json`,
         ),
       );
       hashes = prune.hashes;
+      needsManifestPrune = true;
     }
   }
 
@@ -2196,22 +2203,18 @@ export async function update(options: UpdateOptions): Promise<void> {
     );
   }
 
-  // Ensure project-root .gitattributes carries the journal merge=union rule.
-  // Additive-only (see ensureGitattributes) — runs regardless of whether
-  // other template files changed, so it must sit before the "nothing to do"
-  // early-return below. Never touches disk in --dry-run.
-  if (!options.dryRun) {
-    ensureGitattributes(cwd);
-  }
-
   // Check if there's anything to do
   const isUpgrade = cliVsProject > 0;
   const isDowngrade = cliVsProject < 0;
   const isSameVersion = cliVsProject === 0;
 
+  const plannedWrites = new Set<string>([
+    ...changes.newFiles.map((f) => f.relativePath),
+    ...changes.autoUpdateFiles.map((f) => f.relativePath),
+  ]);
   const piDuplicates =
     !isDowngrade && !isUnknownVersion && templates.has(PI_ENTRY)
-      ? duplicatePiSkills(cwd, templates, skipPaths)
+      ? duplicatePiSkills(cwd, templates, skipPaths, undefined, plannedWrites)
       : new Map<string, string[]>();
 
   // Check if we have pending migrations that need to be applied
@@ -2233,6 +2236,8 @@ export async function update(options: UpdateOptions): Promise<void> {
     // exactly the clean tree where every file is `unchanged`, so it is the run
     // where a wrong entry would otherwise be skipped again.
     if (!options.dryRun) {
+      if (needsManifestPrune) saveHashes(cwd, hashes);
+      ensureGitattributes(cwd);
       finishPiHookMigration(cwd, piHook, templates, hashes, skipPaths);
       if (unchangedFileHashRepairs.size > 0)
         updateHashes(cwd, unchangedFileHashRepairs);
@@ -2350,6 +2355,7 @@ export async function update(options: UpdateOptions): Promise<void> {
 
   // Create complete backup of all managed platform/workflow directories
   const backupDir = createFullBackup(cwd);
+  if (needsManifestPrune) saveHashes(cwd, hashes);
 
   if (backupDir) {
     console.log(
@@ -2491,6 +2497,7 @@ export async function update(options: UpdateOptions): Promise<void> {
     hashes,
     skipPaths,
   );
+  ensureGitattributes(cwd);
 
   if (backupDir && piDuplicates.size) {
     for (const [src, files] of duplicatePiSkills(

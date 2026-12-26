@@ -166,7 +166,8 @@ export function antigravityListSessions(
       const first = findInJsonl<Step>(
         session.filePath,
         (step) => !!isoTime(step.created_at),
-        Infinity,
+        200,
+        warnings,
       );
       session.created = isoTime(first?.created_at);
     } catch {

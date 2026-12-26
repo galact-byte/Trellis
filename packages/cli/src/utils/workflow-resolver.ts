@@ -328,6 +328,7 @@ function validateWorkflowPath(relativePath: string): void {
   const normalized = relativePath.replace(/\\/g, "/");
   if (
     normalized.startsWith("/") ||
+    /^[A-Za-z]:/.test(normalized) ||
     normalized.split("/").some((part) => part === "..")
   ) {
     throw new WorkflowResolveError(
@@ -357,6 +358,10 @@ async function fetchWorkflowFileGit(
           encoding: "utf-8",
           maxBuffer: 10 * 1024 * 1024,
           timeout: TIMEOUTS.DOWNLOAD_MS,
+          env: {
+            ...process.env,
+            GIT_TERMINAL_PROMPT: "0",
+          },
         },
         (error) => {
           if (error) reject(error);
@@ -366,16 +371,32 @@ async function fetchWorkflowFileGit(
     });
   }
 
+  if (registry.gitUrl.startsWith("-") || registry.ref.startsWith("-")) {
+    throw new WorkflowResolveError(
+      `Invalid git registry source or ref: ${registry.gitUrl}#${registry.ref}`,
+    );
+  }
+
   try {
     try {
       await run([
         "clone",
         "--filter=blob:none",
         "--no-checkout",
+        "--",
         registry.gitUrl,
         dir,
       ]);
-      await run(["-C", dir, "fetch", "--depth", "1", "origin", registry.ref]);
+      await run([
+        "-C",
+        dir,
+        "fetch",
+        "--depth",
+        "1",
+        "origin",
+        "--",
+        registry.ref,
+      ]);
       await run(["-C", dir, "checkout", "--detach", "FETCH_HEAD"]);
     } catch (err) {
       throw new RegistryBackendError(
@@ -390,7 +411,11 @@ async function fetchWorkflowFileGit(
     const sourceRoot = path.resolve(dir, subdir);
     const candidatePath = path.resolve(sourceRoot, relativePath);
     const rel = path.relative(sourceRoot, candidatePath);
-    if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    if (
+      rel === ".." ||
+      rel.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(rel)
+    ) {
       throw new WorkflowResolveError(
         `Workflow template path "${relativePath}" escapes the marketplace root.`,
       );
@@ -400,7 +425,30 @@ async function fetchWorkflowFileGit(
         `Workflow template file "${relativePath}" not found in ${registry.gitUrl}#${registry.ref}.`,
       );
     }
-    return await fs.promises.readFile(candidatePath, "utf-8");
+    if (fs.lstatSync(candidatePath).isSymbolicLink()) {
+      throw new WorkflowResolveError(
+        `Workflow template path "${relativePath}" must not be a symbolic link.`,
+      );
+    }
+    const realRoot =
+      process.platform === "win32"
+        ? fs.realpathSync.native(sourceRoot)
+        : fs.realpathSync(sourceRoot);
+    const realCandidate =
+      process.platform === "win32"
+        ? fs.realpathSync.native(candidatePath)
+        : fs.realpathSync(candidatePath);
+    const realRel = path.relative(realRoot, realCandidate);
+    if (
+      realRel === ".." ||
+      realRel.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(realRel)
+    ) {
+      throw new WorkflowResolveError(
+        `Workflow template path "${relativePath}" escapes the marketplace root.`,
+      );
+    }
+    return await fs.promises.readFile(realCandidate, "utf-8");
   } catch (err) {
     if (err instanceof WorkflowResolveError) throw err;
     if (err instanceof RegistryBackendError) {

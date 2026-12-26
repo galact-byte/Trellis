@@ -36,7 +36,7 @@
  *   X.Y.Z   → X.Y.(Z+1)-beta.0
  */
 
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
@@ -51,10 +51,35 @@ const PACKAGE_NAME = "@galact-byte/trellis";
  * error so we fail open (don't block dev flow when npm is unreachable); the
  * release-time continuity check is the authoritative gate.
  */
+const SAFE_NPM_VERSION_RE = /^[0-9A-Za-z.+-]+$/;
+
+function runNpm(args, options) {
+  const npmCli = path.join(
+    path.dirname(process.execPath),
+    "node_modules",
+    "npm",
+    "bin",
+    "npm-cli.js",
+  );
+  if (fs.existsSync(npmCli)) {
+    return execFileSync(process.execPath, [npmCli, ...args], {
+      ...options,
+      windowsHide: true,
+    });
+  }
+  return execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", args, {
+    ...options,
+    shell: process.platform === "win32",
+    windowsHide: true,
+  });
+}
+
 function versionOnNpm(version) {
+  if (!SAFE_NPM_VERSION_RE.test(version)) return false;
   try {
-    const out = execSync(`npm view ${PACKAGE_NAME}@${version} version 2>/dev/null`, {
+    const out = runNpm(["view", `${PACKAGE_NAME}@${version}`, "version"], {
       encoding: "utf-8",
+      stdio: ["ignore", "pipe", "ignore"],
       timeout: 8_000,
     }).trim();
     return out === version;
