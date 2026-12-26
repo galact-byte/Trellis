@@ -1,22 +1,42 @@
 {
   "version": 1,
   "hooks": {
+    "beforeSubmitPrompt": [
+      {
+        "command": "node -e \"const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])\" .cursor/hooks/inject-subagent-context.py",
+        "timeout": 5
+      }
+    ],
+    "subagentStart": [
+      {
+        "command": "node -e \"const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])\" .cursor/hooks/inject-subagent-context.py",
+        "failClosed": true,
+        "timeout": 5
+      }
+    ],
     "preToolUse": [
       {
-        "command": "node .trellis/scripts/python.cjs .cursor/hooks/inject-subagent-context.py",
+        "command": "node -e \"const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])\" .cursor/hooks/inject-subagent-context.py",
         "matcher": "Task|Subagent",
         "timeout": 30
       }
     ],
+    "postToolUse": [
+      {
+        "command": "node -e \"const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])\" .cursor/hooks/inject-spec-context.py",
+        "matcher": "^(Read|Write|Edit|StrReplace)$",
+        "timeout": 15
+      }
+    ],
     "sessionStart": [
       {
-        "command": "node .trellis/scripts/python.cjs .cursor/hooks/session-start.py",
+        "command": "node -e \"const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])\" .cursor/hooks/session-start.py",
         "timeout": 30
       }
     ],
     "beforeShellExecution": [
       {
-        "command": "node .trellis/scripts/python.cjs .cursor/hooks/inject-shell-session-context.py",
+        "command": "node -e \"const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])\" .cursor/hooks/inject-shell-session-context.py",
         "timeout": 5
       }
     ]
