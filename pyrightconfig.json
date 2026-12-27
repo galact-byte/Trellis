@@ -11,6 +11,14 @@
       "extraPaths": [".trellis/scripts"]
     },
     {
+      "root": "packages/cli/src/templates/codex/hooks",
+      "extraPaths": ["packages/cli/src/templates/trellis/scripts"]
+    },
+    {
+      "root": "packages/cli/src/templates/copilot/hooks",
+      "extraPaths": ["packages/cli/src/templates/trellis/scripts"]
+    },
+    {
       "root": "packages/cli/src/templates/shared-hooks",
       "extraPaths": ["packages/cli/src/templates/trellis/scripts"]
     }

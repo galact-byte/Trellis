@@ -37,6 +37,8 @@ The text overview flags the developer's completed tasks and in-progress tasks wi
 
 Compare the work diff with the section cited in `Spec review:`. A file's existence does not establish coverage. Update missing contracts or explain which interfaces remain unchanged and why. Check child and parent acceptance separately, obtain authorization, and journal only successful archives.
 
+Hook templates import `common.session_context` from the installed project's `.trellis/scripts`. Keep the shared, Codex and Copilot hook roots mapped to `packages/cli/src/templates/trellis/scripts` in `pyrightconfig.json`. Run `pnpm --filter @galact-byte/trellis lint:py` before pushing: Python compilation alone does not resolve imports.
+
 ## Marker syntax
 
 Each breadcrumb body lives in a managed block of `.trellis/workflow.md`:
