@@ -26,6 +26,10 @@ Behavior:
   `configDir`. Native platform directories alone do not count. Template
   ownership comes from `.trellis/.template-hashes.json`, while each platform's
   distinct file layout comes from its `collectTemplates()` registry entry.
+  Read the manifest on each call. Skip template collection when no key equals
+  `configDir` or starts with `configDir/`; a prefix match only identifies a
+  candidate, not ownership. Keep the legacy Windsurf workflow check independent
+  of this filter, including when the manifest is absent.
   The command then looks up `displayName` (`AI_TOOLS[id].name`) and `configDir`
   (`AI_TOOLS[id].configDir`) from `types/ai-tools.ts`.
 - `--json` prints `{"platforms": [{id, displayName, configDir}, ...]}` via

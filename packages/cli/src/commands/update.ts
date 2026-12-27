@@ -560,7 +560,7 @@ export function loadUpdateSkipPaths(cwd: string): string[] {
 
 /**
  * Collect all template files that should be managed by update
- * Only collects templates for platforms that are already configured (have directories)
+ * Collect templates for configured platforms and any legacy Codex backfill.
  */
 /**
  * Detect if legacy Codex upgrade is needed.
@@ -576,7 +576,11 @@ export function loadUpdateSkipPaths(cwd: string): string[] {
  * Returns true if upgrade is needed. Does NOT perform the upgrade —
  * caller should run configurePlatform("codex") after backup/confirm.
  */
-function needsCodexUpgrade(cwd: string): boolean {
+function needsCodexUpgrade(
+  cwd: string,
+  hashes: TemplateHashes,
+  platforms: ReadonlySet<AITool>,
+): boolean {
   if (fs.existsSync(path.join(cwd, ".codex"))) {
     return false;
   }
@@ -586,7 +590,6 @@ function needsCodexUpgrade(cwd: string): boolean {
   // A current or future non-Codex platform may own those paths too, so do not
   // trigger the Codex backfill when a configured non-Codex platform declares
   // the marker paths in its templates.
-  const hashes = loadHashes(cwd);
   const legacyMarkers = [
     ".agents/skills/trellis-continue/SKILL.md",
     ".agents/skills/trellis-finish-work/SKILL.md",
@@ -598,7 +601,7 @@ function needsCodexUpgrade(cwd: string): boolean {
     return false;
   }
 
-  for (const platformId of getConfiguredPlatforms(cwd)) {
+  for (const platformId of platforms) {
     if (platformId === "codex") {
       continue;
     }
@@ -763,7 +766,7 @@ async function collectRegistrySpecTemplates(
 
 async function collectTemplateFiles(
   cwd: string,
-  extraPlatforms?: Set<AITool>,
+  platforms: ReadonlySet<AITool>,
   /**
    * Bypass `update.skip` when collecting templates. Enable this for breaking
    * releases so new files (e.g. `continue.md` added in 0.5.0) and template
@@ -775,12 +778,6 @@ async function collectTemplateFiles(
   bypassUpdateSkip = false,
 ): Promise<Map<string, string>> {
   const files = new Map<string, string>();
-  const platforms = getConfiguredPlatforms(cwd);
-  if (extraPlatforms) {
-    for (const p of extraPlatforms) {
-      platforms.add(p);
-    }
-  }
 
   // Python scripts (single source of truth: getAllScripts())
   for (const [scriptPath, content] of getAllScripts()) {
@@ -1941,7 +1938,9 @@ export async function update(options: UpdateOptions): Promise<void> {
   // Load template hashes for modification detection
   let hashes = loadHashes(cwd);
   let needsManifestPrune = false;
-  const zcodeConfigured = getConfiguredPlatforms(cwd).has("zcode");
+  // Keep one ownership snapshot for this update's read-only planning phase.
+  const configuredPlatforms = getConfiguredPlatforms(cwd);
+  const zcodeConfigured = configuredPlatforms.has("zcode");
   const isFirstHashTracking = Object.keys(hashes).length === 0;
 
   // Handle unknown version - skip regular migrations but safe-file-delete still runs
@@ -1963,8 +1962,13 @@ export async function update(options: UpdateOptions): Promise<void> {
   // detector reads the raw manifest looking for .agents/skills/ markers that
   // the prune step would otherwise consider orphans (codex hasn't been added
   // to configuredPlatforms yet at this point).
-  const codexUpgradeNeeded = needsCodexUpgrade(cwd);
+  const codexUpgradeNeeded = needsCodexUpgrade(
+    cwd,
+    hashes,
+    configuredPlatforms,
+  );
   if (codexUpgradeNeeded) {
+    configuredPlatforms.add("codex");
     console.log(
       chalk.yellow(
         "  Legacy Codex detected: .agents/skills/ tracked without .codex/ — will create .codex/ directory",
@@ -1978,8 +1982,6 @@ export async function update(options: UpdateOptions): Promise<void> {
   // Include codex in known-platforms when codexUpgradeNeeded so legacy Codex
   // markers under .agents/skills/ survive into the upgrade flow.
   {
-    const configuredPlatforms = new Set<AITool>(getConfiguredPlatforms(cwd));
-    if (codexUpgradeNeeded) configuredPlatforms.add("codex");
     const prune = pruneOrphanManifestKeys(
       cwd,
       [...configuredPlatforms],
@@ -2017,7 +2019,7 @@ export async function update(options: UpdateOptions): Promise<void> {
   // Collect templates (used for both migration classification and change analysis)
   const templates = await collectTemplateFiles(
     cwd,
-    codexUpgradeNeeded ? new Set<AITool>(["codex"]) : undefined,
+    configuredPlatforms,
     breakingBypass,
   );
 

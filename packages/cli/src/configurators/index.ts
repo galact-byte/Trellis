@@ -137,25 +137,26 @@ export const ALL_MANAGED_DIRS = [".trellis", ...new Set(PLATFORM_MANAGED_DIRS)];
  */
 export function getConfiguredPlatforms(cwd: string): Set<AITool> {
   const platforms = new Set<AITool>();
-  const hashes = loadHashes(cwd);
+  const trackedPaths = Object.keys(loadHashes(cwd));
 
   for (const id of PLATFORM_IDS) {
     const configDir = AI_TOOLS[id].configDir;
-    const templates = collectPlatformTemplates(id);
-    const hasTrackedTemplate = [...(templates?.keys() ?? [])].some(
-      (relativePath) =>
-        (relativePath === configDir ||
-          relativePath.startsWith(`${configDir}/`)) &&
-        hashes[relativePath] !== undefined,
+    const prefix = `${configDir}/`;
+    // Render templates only when a private path could establish ownership.
+    const candidates = trackedPaths.filter(
+      (file) => file === configDir || file.startsWith(prefix),
     );
-    if (hasTrackedTemplate) {
+    if (candidates.length === 0) continue;
+
+    const templates = collectPlatformTemplates(id);
+    if (candidates.some((file) => templates?.has(file))) {
       platforms.add(id);
     }
   }
   // Back-compat: Windsurf was renamed to Devin. Require Trellis ownership or
   // a Trellis-namespaced workflow so a native Windsurf directory is not enough.
   const legacyWindsurfRoot = ".windsurf/workflows";
-  const hasTrackedWindsurfTemplate = Object.keys(hashes).some((relativePath) =>
+  const hasTrackedWindsurfTemplate = trackedPaths.some((relativePath) =>
     relativePath.startsWith(`${legacyWindsurfRoot}/trellis-`),
   );
   let hasLegacyWindsurfTemplate = false;

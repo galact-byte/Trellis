@@ -31,6 +31,12 @@ covers everything **around** it (parsers, writers, lifecycle, reachability).
 
 Keep the Phase Index, normal and inline breadcrumbs, and planning, resume and finish entry points aligned. A task tree represents independently accepted parts of one outcome, not execution order or dispatch permission. Verify `--no-start` against the original session pointer. Review acceptance, work commits and the recorded `Spec review:` for each archive candidate, not just the active task. A parent needs integration evidence even when the child count is complete. These are workflow checks, not guarantees enforced by `task.py archive`.
 
+## Closeout review
+
+The text overview flags the developer's completed tasks and in-progress tasks with a commit or review note. `get_context.py --mode record` checks cited files and explicit commit IDs. Review the full assigned list for older tasks without either signal. A hint is not proof of completion or permission to archive. Preserve JSON output, status values, session pointers and manual archive commands. The workflow requests review after the final work commit without installing Git hooks.
+
+Compare the work diff with the section cited in `Spec review:`. A file's existence does not establish coverage. Update missing contracts or explain which interfaces remain unchanged and why. Check child and parent acceptance separately, obtain authorization, and journal only successful archives.
+
 ## Marker syntax
 
 Each breadcrumb body lives in a managed block of `.trellis/workflow.md`:

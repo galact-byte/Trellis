@@ -1645,6 +1645,24 @@ describe("opencode inject-workflow-state layered default (parity with Python)", 
     );
   });
 
+  it("shows only owned closeout hints in compact startup", () => {
+    writeFileSync(join(dir, ".trellis/.developer"), "name=test\n");
+    const task = join(dir, ".trellis/tasks/example");
+    mkdirSync(task, { recursive: true });
+    writeFileSync(join(task, "prd.md"), "Spec review: unchanged API");
+    for (const assignee of ["other", "test"]) {
+      writeFileSync(
+        join(task, "task.json"),
+        JSON.stringify({ assignee, status: "in_progress" }),
+      );
+      expect(
+        buildSessionContext(new TrellisContext(dir)).includes(
+          "Closeout review: example",
+        ),
+      ).toBe(assignee === "test");
+    }
+  });
+
   it("no config -> global breadcrumb", async () => {
     expect(await breadcrumb()).toContain("GLOBAL_BREADCRUMB");
   });

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -14,7 +14,8 @@ import {
   startRecordingWrites,
   stopRecordingWrites,
 } from "../../src/utils/file-writer.js";
-import { initializeHashes } from "../../src/utils/template-hash.js";
+import { initializeHashes, saveHashes } from "../../src/utils/template-hash.js";
+import * as shared from "../../src/configurators/shared.js";
 import {
   getAllAgents as getAllCodexAgents,
   getConfigTemplate as getCodexConfigTemplate,
@@ -161,6 +162,38 @@ function snapshotDir(root: string): Map<string, string> {
 // getConfiguredPlatforms — detects Trellis-owned platform files
 // =============================================================================
 
+type Platform = (typeof PLATFORM_IDS)[number];
+const outputs = new Map<Platform, string>();
+
+// Publish only complete installations. Mutating and option-specific tests use fresh roots.
+async function defaultOutput(id: Platform): Promise<string> {
+  const existing = outputs.get(id);
+  if (existing) return existing;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-default-"));
+  try {
+    const written = startRecordingWrites(dir);
+    try {
+      await configurePlatform(id, dir);
+    } finally {
+      stopRecordingWrites();
+    }
+    fs.mkdirSync(path.join(dir, ".trellis"), { recursive: true });
+    initializeHashes(dir, { trackedPaths: written });
+    outputs.set(id, dir);
+    return dir;
+  } catch (error) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+afterAll(() => {
+  for (const dir of outputs.values()) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  outputs.clear();
+});
+
 describe("getConfiguredPlatforms", () => {
   let tmpDir: string;
 
@@ -178,6 +211,35 @@ describe("getConfiguredPlatforms", () => {
   it("returns empty set when no platform dirs exist", () => {
     const result = getConfiguredPlatforms(tmpDir);
     expect(result.size).toBe(0);
+  });
+
+  it("renders only manifest candidates and rechecks ownership on each call", () => {
+    fs.mkdirSync(path.join(tmpDir, ".trellis"));
+    const render = vi.spyOn(shared, "renderTemplateMap");
+    try {
+      expect([...getConfiguredPlatforms(tmpDir)]).toEqual([]);
+      saveHashes(tmpDir, {
+        ".pi-old/prompts/trellis-continue.md": "old",
+        ".kiro/skills-local/custom.md": "local",
+        ".agents/skills/trellis-meta/SKILL.md": "shared",
+      });
+      expect([...getConfiguredPlatforms(tmpDir)]).toEqual([]);
+      expect(render).not.toHaveBeenCalled();
+
+      saveHashes(tmpDir, { ".pi/custom.md": "custom" });
+      expect([...getConfiguredPlatforms(tmpDir)]).toEqual([]);
+      expect(render).toHaveBeenCalledTimes(1);
+
+      render.mockClear();
+      saveHashes(tmpDir, {
+        ".pi/extensions/trellis/index.ts": "pi",
+        ".kiro/skills/trellis-meta/SKILL.md": "kiro",
+      });
+      expect(getConfiguredPlatforms(tmpDir)).toEqual(new Set(["pi", "kiro"]));
+      expect(render).toHaveBeenCalledTimes(2);
+    } finally {
+      render.mockRestore();
+    }
   });
 
   it("does not treat native platform directories as Trellis installations", () => {
@@ -208,17 +270,7 @@ describe("getConfiguredPlatforms", () => {
   it.each(PLATFORM_IDS)(
     "detects %s from the files Trellis tracked for it",
     async (id) => {
-      const platformRoot = path.join(tmpDir, id);
-      fs.mkdirSync(platformRoot, { recursive: true });
-      const written = startRecordingWrites(platformRoot);
-      try {
-        await configurePlatform(id, platformRoot);
-      } finally {
-        stopRecordingWrites();
-      }
-      fs.mkdirSync(path.join(platformRoot, ".trellis"), { recursive: true });
-      initializeHashes(platformRoot, { trackedPaths: written });
-
+      const platformRoot = await defaultOutput(id);
       expect([...getConfiguredPlatforms(platformRoot)]).toEqual([id]);
     },
   );
@@ -474,31 +526,6 @@ describe("rendered task triage", () => {
 
 describe("configurePlatform", () => {
   let tmpDir: string;
-  type Platform = (typeof PLATFORM_IDS)[number];
-  const outputs = new Map<Platform, string>();
-
-  // Only default, read-only assertions share output. Mutating and option-specific
-  // checks continue to configure their own fresh directory.
-  async function defaultOutput(id: Platform): Promise<string> {
-    const existing = outputs.get(id);
-    if (existing) return existing;
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-default-"));
-    try {
-      await configurePlatform(id, dir);
-      outputs.set(id, dir);
-      return dir;
-    } catch (error) {
-      fs.rmSync(dir, { recursive: true, force: true });
-      throw error;
-    }
-  }
-
-  afterAll(() => {
-    for (const dir of outputs.values()) {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-    outputs.clear();
-  });
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-configure-"));
@@ -516,6 +543,10 @@ describe("configurePlatform", () => {
     expect(await defaultOutput("claude-code")).toBe(first);
     expect(await defaultOutput("cursor")).not.toBe(first);
     expect(first).not.toBe(tmpDir);
+    expect([...getConfiguredPlatforms(first)]).toEqual(["claude-code"]);
+    expect([...getConfiguredPlatforms(await defaultOutput("cursor"))]).toEqual([
+      "cursor",
+    ]);
   });
 
   it("configurePlatform('claude-code') creates .claude directory", async () => {

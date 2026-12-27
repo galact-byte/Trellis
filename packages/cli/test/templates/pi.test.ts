@@ -305,7 +305,7 @@ function createMinimalTrellisRoot(): string {
       "if '--mode' in sys.argv and 'phase' in sys.argv:",
       "    print('## Phase Index\\nPhase 1: Plan')",
       "else:",
-      "    print('SESSION CONTEXT\\nCurrent task: none.')",
+      "    print('SESSION CONTEXT\\nCurrent task: none.\\nCloseout review: example')",
       "",
     ].join("\n"),
   );
@@ -487,6 +487,8 @@ describe("pi templates", () => {
     expect(first.message.content).toContain("<workflow-state>");
     expect(first.message.content).toContain("Status: no_task");
     expect(first.message.content).toContain("<session-overview>");
+    expect(first.message.content).toContain("Closeout review: example");
+    expect(first.systemPrompt).not.toContain("Closeout review: example");
 
     const second = beforeAgentStart?.(
       {

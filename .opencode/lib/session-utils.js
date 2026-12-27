@@ -296,10 +296,27 @@ function runGit(directory, args) {
   }
 }
 
+// Mirror common.session_context.closeout_hint without starting another interpreter.
+function needsCloseout(dir, developer) {
+  try {
+    const task = JSON.parse(readFileSync(join(dir, "task.json"), "utf8"))
+    if (task.assignee !== developer) return false
+    if (task.status !== "in_progress") return task.status === "completed"
+    if (task.commit) return true
+    return ["implement.md", "prd.md"].some(name => {
+      const file = join(dir, name)
+      return existsSync(file) && /^\s*Spec review[:：]/im.test(readFileSync(file, "utf8"))
+    })
+  } catch {
+    return false
+  }
+}
+
 function buildCompactCurrentState(ctx, platformInput, specIndexPaths) {
   const directory = ctx.directory
   const lines = []
-  lines.push(`Developer: ${readDeveloper(directory)}`)
+  const developer = readDeveloper(directory)
+  lines.push(`Developer: ${developer}`)
 
   const branch = runGit(directory, ["branch", "--show-current"]) || "(detached)"
   const dirtyCount = runGit(directory, ["status", "--porcelain"])
@@ -330,12 +347,19 @@ function buildCompactCurrentState(ctx, platformInput, specIndexPaths) {
       const activeTasks = readdirSync(tasksDir, { withFileTypes: true })
         .filter(entry => entry.isDirectory() && entry.name !== "archive" && existsSync(join(tasksDir, entry.name, "task.json")))
       lines.push(`Active tasks: ${activeTasks.length} total. Use \`node .trellis/scripts/python.cjs ./.trellis/scripts/task.py list --mine\` only if needed.`)
+      if (developer && developer !== "(not initialized)") {
+        const names = []
+        for (const { name } of activeTasks) {
+          if (needsCloseout(join(tasksDir, name), developer)) names.push(name)
+          if (names.length === 4) break
+        }
+        if (names.length) lines.push(`Closeout review: ${names.slice(0, 3).join(", ")}${names.length > 3 ? " …" : ""} — check --mode record at wrap-up; not approval or proof of completion.`)
+      }
     } catch {
       // Ignore task list errors
     }
   }
 
-  const developer = readDeveloper(directory)
   const workspaceDir = join(directory, ".trellis", "workspace", developer)
   if (developer !== "(not initialized)" && existsSync(workspaceDir)) {
     try {

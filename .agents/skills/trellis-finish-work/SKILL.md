@@ -21,7 +21,7 @@ This prints:
 
 For other completed tasks outside the authorized scope, ask once whether to include them (default: no). Do not ask again for explicitly authorized cleanup.
 
-Check each candidate separately against its acceptance criteria, verification evidence and work commits. Require `Spec review:` in `implement.md` or `prd.md` with a spec path or a reason no update is needed. If missing, perform Phase 3.3 first. Leave incomplete tasks open, including the current task. For a parent, verify every planned child archive and integrated outcome; a progress count alone is insufficient. Do not switch tasks for cleanup.
+Check each candidate separately against its acceptance criteria, verification evidence and work commits. Require `Spec review:` in `implement.md` or `prd.md` and compare the actual work diff against the cited spec section. Check the path exists and the section covers the changed behavior, or explain concretely why no contract changed. A marker, commit or reminder alone never authorizes archive. If missing, perform Phase 3.3 first. Leave incomplete tasks open, including the current task. For a parent, verify every planned child archive and integrated outcome; a progress count alone is insufficient. Do not switch tasks for cleanup.
 
 ## Step 2: Sanity check — classify dirty paths
 

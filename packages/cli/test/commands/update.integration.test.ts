@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import * as registry from "../../src/configurators/index.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -197,6 +198,15 @@ describe("update() integration", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("detects platforms once per update and refreshes on the next call", async () => {
+    await setupProject();
+    const detect = vi.spyOn(registry, "getConfiguredPlatforms");
+    await update({ dryRun: true });
+    expect(detect).toHaveBeenCalledTimes(1);
+    await update({ dryRun: true });
+    expect(detect).toHaveBeenCalledTimes(2);
   });
 
   it("#1 same version update is a true no-op (zero file changes, no backup)", async () => {

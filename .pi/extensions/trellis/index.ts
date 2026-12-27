@@ -1392,7 +1392,8 @@ function buildStartupContext(
   return [
     "<session-context>\nTrellis compact SessionStart context. Use it to orient the session; load details on demand.\n</session-context>",
     startupFacts ?? (facts?.status === 0 ? facts.stdout : ''),
-    overview,
+    // Mutable closeout hints belong only in the persisted runtime update.
+    overview.replace(/^Closeout review: .*\r?\n/gm, ""),
     workflow,
     "<ready>\nUse the current workflow state to decide whether to create, continue, or skip a Trellis task.\n</ready>",
   ]

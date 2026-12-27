@@ -1,0 +1,8 @@
+{
+  "version": "0.12.3",
+  "description": "补充任务收尾提醒和归档前规范核对，减少平台检测的重复工作。",
+  "breaking": false,
+  "recommendMigrate": false,
+  "changelog": "启动和收尾时提示检查本人任务，归档前对照实际改动核实规范内容。trellis update 减少重复的平台检测与模板读取。",
+  "migrations": []
+}

@@ -737,10 +737,15 @@ def _build_compact_current_state(
 
     if get_tasks_dir and iter_active_tasks:
         try:
-            task_count = sum(1 for _ in iter_active_tasks(get_tasks_dir(repo_root)))
+            tasks = list(iter_active_tasks(get_tasks_dir(repo_root)))
+            task_count = len(tasks)
             lines.append(
                 f"Active tasks: {task_count} total. Use `python3 ./.trellis/scripts/task.py list --mine` only if needed."
             )
+            from common.session_context import closeout_hint
+            hint = closeout_hint(tasks, developer)
+            if hint:
+                lines.append(hint)
         except Exception:
             pass  # Optional task summary; keep compact state available.
 
