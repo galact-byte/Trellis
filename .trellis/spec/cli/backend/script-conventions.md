@@ -699,8 +699,8 @@ a `.current-task` fallback or a Python hook directory.
   Without a process context key, or when resolution returns no unique active
   task, it deletes nothing. It must never delete `.trellis/.current-task` or
   bulk-clear other sessions.
-- `task.py archive <task>` deletes every runtime session file whose
-  `current_task` points at the archived task before moving the task directory.
+- `task.py archive <task>` 先用 `common/archive_paths.py` 核对实际目标树和本次自动提交的路径限制，再更改状态和父子链接。同卷重命名成功后才清理所有指向该任务的会话。移动失败时只恢复仍能确认归属且未被外部改写的元数据；移动后的 Git 错误单独报告，不重复移动。
+- 创建时建议用两三个关键词作为 `--slug`（如 `hook-latency`），标题另存。自动生成的名称超过归档预算时才截短并附稳定后缀；显式名称超限则在写入前报错。路径预算不能代替归档前对新增附件的检查。
 - `resolve_task_dir(target_dir, repo_root)` (`task_utils.py`) is the
   containment chokepoint for every command taking a task-directory argument.
   It resolves the candidate (following symlinks) and returns `None`, after
@@ -776,7 +776,9 @@ a `.current-task` fallback or a Python hook directory.
 | `finish` with a missing exact match and one fallback session | Deletes only the fallback file named by the resolved `ActiveTask.context_key` |
 | `finish` with a missing exact match and multiple session files | Returns no current task and deletes nothing |
 | `finish` without context key | Returns no current task; does not delete `.current-task` |
-| `archive` for a task referenced by runtime sessions | Deletes those session files even when `finish` was skipped |
+| `archive` for a task referenced by runtime sessions | 移动成功后清理对应会话，即使未执行 `finish`；预检或移动失败时保留会话 |
+| Windows 下 Git 未开长路径，自动提交的目标文件达到 260 个 UTF-16 单元 | 在创建归档目录和写元数据前退出 1，指出文件、长度及 `rename --dry-run`。`--no-commit` 仍检查文件系统限制 |
+| 移动失败且子任务被并发修改 | 仅恢复未被外部改写的文件，其余保留现场并警告，不以旧快照覆盖 |
 | `archive` on a name that is not a task under `.trellis/tasks/` (e.g. `archive src`) | Refuses with "refusing to archive ..." and exit 1; source directory is left untouched |
 | Any task-dir argument that traverses out, is an outside absolute path, or is a symlink to outside the tasks dir | `resolve_task_dir` prints "refusing to use ..." naming the resolved path and returns `None`; the command exits 1 without reading or writing anything |
 | A command whose task-dir argument `resolve_task_dir` refused | Exactly one message, on stderr, from `resolve_task_dir`; no second generic "Task not found" line on stdout |
@@ -808,6 +810,7 @@ a `.current-task` fallback or a Python hook directory.
 
 ##### 6. Tests Required
 
+- `task-archive.integration.test.ts`：自动缩名保留完整标题和同前缀区分；显式名称超限拒绝；预检失败核对原始字节、会话、Git 树和提交；移动失败核对父子链接。不要只断言退出码，先移动再报错也会返回非零。
 - Regression tests for `create` with a context key writing session runtime and
   surfacing the session source.
 - Regression tests for `create --no-start` preserving an existing session

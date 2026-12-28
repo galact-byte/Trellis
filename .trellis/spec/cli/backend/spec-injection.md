@@ -195,6 +195,13 @@ Contract:
 
 ---
 
+### 文件事件的性能约束
+
+- 同一补丁的多个规范化路径共用 `match_specs_for_paths` 的一次扫描；按工具原路径顺序消费结果，各自保持首个命中模式和原排序。旧匹配器仍走逐路径调用。
+- 仅在能确认使用受管脚本，且当前规范树没有路径规则或所有规则都能排除当前文件时，才跳过解释器。Claude Code 的 Bash 检查仅用于项目根目录的 PostToolUse，校验的是生成时对应的脚本内容；其他入口可使用 `python.cjs` 的检查。插件仅从扩展自身位置加载入口。每次事件重查文件，不以 TTL 或目录时间戳代替。
+- `python.cjs` 的 `skipSpec(hook, event)` 不重写 glob 匹配器。只对简单流式或块式列表、每条规则都带明确的 ASCII 顶层目录且与已存在文件的规范路径首段不同的情况，额外排除未命中。多文件补丁、链接别名、不确定的路径、复杂语法及通配目录交由 Python 决定。`SessionStart`、Antigravity 队列和 Droid `ApplyPatch`（`tool_name` 或 `toolName`）必须执行原脚本。清单缺失、校验失败、目录不可读或事件不明时回退，不能将读失败当作空树。
+- `test/scripts/spec-hook-cost.test.ts` 检查启动次数与扫描次数。普通 Markdown 读取不启动 Python；加入匹配规则后下一次读取即注入，重命名移除后恢复短路。禁止只测空目录或只看钩子退出码。实际宿主延迟须另用同机对照测量。
+
 ## 4. Injection hook (`shared-hooks/inject-spec-context.py`)
 
 Representative integrations (see §8 for the full matrix):

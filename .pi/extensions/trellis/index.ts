@@ -1270,9 +1270,15 @@ function runContextScript(root: string, key: string | null, args: string[], prel
   if (!exists(script)) return "";
   try {
     const flags = preload ? ['--require', preload] : [];
-    const result = spawnSync('node', [...flags, join(root, '.trellis/scripts/python.cjs'), script, ...args], {
+    const env = key ? { ...process.env, TRELLIS_CONTEXT_ID: key } : process.env;
+    let launcher;
+    // Project facts depend on the Node preload; keep their framed output intact.
+    if (!preload && typeof __dirname === 'string' && resolve(__dirname) === join(root, '.pi/extensions/trellis')) {
+      try { launcher = require('../../../.trellis/scripts/python.cjs'); } catch { /* ESM or older installation */ }
+    }
+    const result = launcher?.runContext?.(root, args, SESSION_OVERVIEW_TIMEOUT_MS, env) ?? spawnSync('node', [...flags, join(root, '.trellis/scripts/python.cjs'), script, ...args], {
       cwd: root,
-      env: key ? { ...process.env, TRELLIS_CONTEXT_ID: key } : process.env,
+      env,
       encoding: "utf-8",
       timeout: SESSION_OVERVIEW_TIMEOUT_MS,
       windowsHide: true,
@@ -1299,8 +1305,14 @@ function hooksDisabled(): boolean {
 function runSpecHook(root: string, payload: JsonObject): JsonObject | null {
   const hook = join(root, ".pi", "extensions", "trellis", "hooks", "inject-spec-context.py");
   if (!existsSync(hook)) return null;
+  let launcher;
   try {
-    const result = spawnSync('node', [join(root, '.trellis/scripts/python.cjs'), hook], {
+    // Resolve only relative to the loaded extension, never import a tool's cwd.
+    if (typeof __dirname === "string" && resolve(__dirname) === dirname(dirname(hook)))
+      launcher = require("../../../.trellis/scripts/python.cjs");
+  } catch { /* Older launchers and ESM-only hosts use the subprocess. */ }
+  try {
+    const result = launcher?.runSpec?.(hook, payload, SPEC_HOOK_TIMEOUT_MS) ?? spawnSync('node', [join(root, '.trellis/scripts/python.cjs'), hook], {
       cwd: root,
       input: JSON.stringify(payload),
       encoding: "utf-8",

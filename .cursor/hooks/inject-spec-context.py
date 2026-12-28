@@ -886,8 +886,18 @@ def main() -> int:
 
     matches = []
     match_files: dict[str, str] = {}
+    # A project can keep its previous matcher during a selective update.
+    groups = None
+    if len(file_paths) > 1:
+        try:
+            from common.spec_match import match_specs_for_paths
+        except ImportError:
+            pass
+        else:
+            groups = match_specs_for_paths(root, file_paths)
     for file_path in file_paths:
-        for match in match_specs_for_file(root, file_path):
+        group = groups.get(file_path, []) if groups is not None else match_specs_for_file(root, file_path)
+        for match in group:
             if match.rel_path in match_files:
                 continue
             matches.append(match)

@@ -1101,10 +1101,16 @@ export default function(pi: ExtensionAPI): void {
    async function specContext(root: string, key: string | null, event: Record<string, unknown>) {
       const script = join(root, ".omp/extensions/trellis/hooks/inject-spec-context.py");
       if (!key || !existsSync(script)) return;
-      const result = spawnSync("node", [join(root, ".trellis/scripts/python.cjs"), script], {
+      let launcher;
+      try {
+         if (typeof __dirname === "string" && resolve(__dirname) === dirname(dirname(script)))
+            launcher = require("../../../.trellis/scripts/python.cjs");
+      } catch { /* Older launchers and ESM-only hosts use the subprocess. */ }
+      const payload = { cwd: root, session_id: key, ...event };
+      const env = { ...process.env, TRELLIS_CONTEXT_ID: key };
+      const result = launcher?.runSpec?.(script, payload, 10000, env) ?? spawnSync("node", [join(root, ".trellis/scripts/python.cjs"), script], {
          cwd: root, encoding: "utf8", timeout: 10000, windowsHide: true,
-         input: JSON.stringify({ cwd: root, session_id: key, ...event }),
-         env: { ...process.env, TRELLIS_CONTEXT_ID: key },
+         input: JSON.stringify(payload), env,
       });
       if (result.status !== 0 || !result.stdout.trim()) return;
       try {

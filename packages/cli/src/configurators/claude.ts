@@ -6,6 +6,8 @@ import {
   getSettingsTemplate,
   getStatuslineHook,
 } from "../templates/claude/index.js";
+import { getAllScripts } from "../templates/trellis/index.js";
+import { computeHash } from "../utils/template-hash.js";
 import { toPosix } from "../utils/posix.js";
 import {
   resolveProjectHooks,
@@ -124,6 +126,24 @@ export function collectClaudeTemplates(): Map<string, string> {
     files.set(k, v);
   }
 
+  // Pin the guard to these exact templates, including on selective updates.
+  // Parsing the full project manifest in Git Bash costs more than the scan.
+  const guard = ".claude/spec-check.bash";
+  const hook = ".claude/hooks/inject-spec-context.py";
+  const scripts = getAllScripts();
+  const checks = [
+    hook,
+    ".trellis/scripts/common/spec_match.py",
+    ".trellis/scripts/python.cjs",
+  ].map((name) => {
+    const content =
+      files.get(name) ?? scripts.get(name.slice(".trellis/scripts/".length));
+    if (!content) throw new Error(`Missing Claude spec dependency: ${name}`);
+    return `${computeHash(content)}  ${name}`;
+  });
+  const source = files.get(guard);
+  if (source)
+    files.set(guard, source.replace("{{SPEC_CHECKSUMS}}", checks.join("\n")));
   return files;
 }
 

@@ -73,7 +73,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node -e \"const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])\" .claude/hooks/inject-spec-context.py",
+            "command": "test -n \"$BASH_VERSION\" && test . -ef \"$CLAUDE_PROJECT_DIR\" && test -f .claude/spec-check.bash && . .claude/spec-check.bash || node -e \"const p=require('node:path'),fs=require('node:fs');let d=process.cwd();while(!fs.existsSync(p.join(d,'.trellis'))){if(d===p.dirname(d))process.exit(0);d=p.dirname(d)}require(p.join(d,'.trellis/scripts/python.cjs'))(process.argv[1])\" .claude/hooks/inject-spec-context.py",
             "timeout": 15
           }
         ]

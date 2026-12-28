@@ -114,6 +114,137 @@ describe.skipIf(!hasPython())("task.py archive auto-commit", () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
+  function family(): string[] {
+    const paths = ["parent", "child"].map((name) => {
+      makeTask(tmp, name, name);
+      return path.join(tmp, ".trellis/tasks", name, "task.json");
+    });
+    fs.writeFileSync(
+      paths[0],
+      '{"status":"in_progress","children":["child"]}\n',
+    );
+    fs.writeFileSync(paths[1], '{"parent":"parent"}\n');
+    const sessions = path.join(tmp, ".trellis/.runtime/sessions");
+    fs.mkdirSync(sessions, { recursive: true });
+    for (const id of ["a", "b"]) {
+      const file = path.join(sessions, `${id}.json`);
+      fs.writeFileSync(file, '{"current_task":".trellis/tasks/parent"}');
+      paths.push(file);
+    }
+    return paths;
+  }
+
+  it("restores original bytes and retains both sessions on a failed move", () => {
+    const files = family();
+    const before = files.map((file) => fs.readFileSync(file));
+    const r = spawnSync(
+      testPython,
+      [
+        "-c",
+        `
+import sys, runpy
+sys.path.insert(0, '.trellis/scripts')
+from common import task_store
+# Fail after the metadata writes, at the actual move boundary.
+task_store.archive_task_complete = lambda *a, **kw: {}
+sys.argv = ['task.py', 'archive', 'parent']
+runpy.run_path('.trellis/scripts/task.py', run_name='__main__')`,
+      ],
+      { cwd: tmp, encoding: "utf8" },
+    );
+    expect(r.status, r.stderr).toBe(1);
+    expect(files.map((file) => fs.readFileSync(file))).toEqual(before);
+  });
+
+  it("shortens generated names only, keeping titles and distinguishing equal prefixes", () => {
+    const prefix = "shared-".repeat(45);
+    for (const suffix of ["a", "b"]) {
+      const title = prefix + suffix;
+      const r = spawnSync(
+        testPython,
+        [
+          ".trellis/scripts/task.py",
+          "create",
+          title,
+          "--description",
+          "test",
+          "--assignee",
+          "qa",
+          "--no-start",
+        ],
+        { cwd: tmp, encoding: "utf8" },
+      );
+      expect(r.status, r.stderr).toBe(0);
+      const task = path.join(tmp, r.stdout.trim(), "task.json");
+      expect(JSON.parse(fs.readFileSync(task, "utf8")).title).toBe(title);
+      expect(path.basename(path.dirname(task))).toMatch(
+        /^\d\d-\d\d-shared-.*-[a-f0-9]{10}$/,
+      );
+    }
+    const r = spawnSync(
+      testPython,
+      [
+        ".trellis/scripts/task.py",
+        "create",
+        "Explicit",
+        "--description",
+        "test",
+        "--assignee",
+        "qa",
+        "--slug",
+        prefix,
+        "--no-start",
+      ],
+      { cwd: tmp, encoding: "utf8" },
+    );
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("shorter --slug");
+    expect(r.stderr).not.toContain("Traceback");
+  });
+
+  it.skipIf(process.platform !== "win32")(
+    "preflights nested UTF-16 paths before changing the task, sessions or index",
+    () => {
+      const files = family();
+      const before = files.map((file) => fs.readFileSync(file));
+      const folder = path.join(tmp, ".trellis/tasks/parent/research");
+      fs.mkdirSync(folder);
+      const end = "中文𠮷.md";
+      const leaf = "x".repeat(244 - folder.length - 1 - end.length) + end;
+      fs.writeFileSync(path.join(folder, leaf), "test");
+      git(tmp, "config", "core.longpaths", "false");
+      git(tmp, "add", "--", ".trellis/tasks");
+      git(tmp, "commit", "-qm", "base");
+      const state = (): string[] => [
+        git(tmp, "rev-parse", "HEAD"),
+        git(tmp, "write-tree"),
+      ];
+      const initial = state();
+      const r = spawnSync(
+        testPython,
+        [".trellis/scripts/task.py", "archive", "parent"],
+        {
+          cwd: tmp,
+          encoding: "utf8",
+          env: { ...process.env, PYTHONUTF8: "1" },
+        },
+      );
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("260");
+      expect(r.stderr).toContain(leaf);
+      expect(r.stderr).toContain("--dry-run");
+      expect(state()).toEqual(initial);
+      expect(files.map((file) => fs.readFileSync(file))).toEqual(before);
+      expect(fs.existsSync(path.join(tmp, ".trellis/tasks/archive"))).toBe(
+        false,
+      );
+      git(tmp, "config", "core.longpaths", "true");
+      runArchive(tmp, "parent");
+      expect(state()[0]).not.toBe(initial[0]);
+      expect(files.slice(2).some((file) => fs.existsSync(file))).toBe(false);
+    },
+  );
+
   it("leaves other archived task edits untouched (#630)", () => {
     makeTask(tmp, "07-01-fresh", "fresh");
     const old = ".trellis/tasks/archive/2025-01/old/prd.md";

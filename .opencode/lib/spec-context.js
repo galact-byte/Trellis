@@ -9,7 +9,9 @@
 
 import { execFileSync } from "child_process";
 import { existsSync } from "fs";
-import { join } from "path";
+import { dirname, join } from "path";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 function runSpecHook(directory, payload, configDir, debugLog) {
   const hookPath = join(
@@ -20,8 +22,16 @@ function runSpecHook(directory, payload, configDir, debugLog) {
   );
   if (!existsSync(hookPath)) return null;
 
+  let launcher;
   try {
-    const stdout = execFileSync(
+    if (dirname(fileURLToPath(import.meta.url)) === join(directory, configDir, "lib")) {
+      launcher = createRequire(import.meta.url)("../../.trellis/scripts/python.cjs");
+    }
+  } catch { /* Older launchers and bundled plugins use the subprocess. */ }
+  try {
+    const direct = launcher?.runSpec?.(hookPath, payload, 15000);
+    if (direct && direct.status !== 0) throw direct.error ?? new Error(`Spec hook exited ${direct.status}`);
+    const stdout = direct?.stdout ?? execFileSync(
       "node",
       [join(directory, ".trellis/scripts/python.cjs"), hookPath],
       {
