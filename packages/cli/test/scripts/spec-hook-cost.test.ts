@@ -51,7 +51,7 @@ beforeEach(() => {
   put("src/a.ts", "");
   put(
     "sitecustomize.py",
-    "import os\nwith open(os.environ['STARTS'], 'a') as f: f.write('x')\n",
+    "import os, sys\nwith open(os.environ['STARTS'], 'a') as f: f.write('p' if sys.argv == ['-c'] else 'x')\n",
   );
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -180,7 +180,9 @@ it("skips proven directory misses but preserves uncertain paths and live rules",
   invoke({ ...read, tool_input: { file_path: "missing/file" } });
   invoke({ ...read, tool_input: { file_path: "src/../src/a.ts" } });
   invoke({ ...read, hook_event_name: "PreToolUse", tool_name: "apply_patch" });
-  expect(readFileSync(starts, "utf8")).toBe("xxxxx");
+  // POSIX probes the interpreter separately; Windows checks inside the script runner.
+  const invocation = process.platform === "win32" ? "x" : "px";
+  expect(readFileSync(starts, "utf8")).toBe(invocation.repeat(5));
 });
 
 it("reads fresh Pi startup context without nesting Node or crossing roots", () => {
